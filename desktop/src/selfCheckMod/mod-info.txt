@@ -1,0 +1,3 @@
+[mod]
+title: Simulator Queue Self Check
+minVersion: v1.15

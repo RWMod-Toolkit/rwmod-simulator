@@ -1,0 +1,13 @@
+# Windows x64 GUI 原生运行时契约。
+# preload 按声明顺序用绝对路径加载；required 只检查包内存在，由其所属 Java 库加载。
+preload:brotlicommon.dll
+preload:brotlidec.dll
+preload:bz2.dll
+preload:libz.dll
+preload:libpng16.dll
+preload:freetype.dll
+preload:RocketCore.dll
+preload:RocketControls.dll
+preload:RocketDebugger.dll
+required:lwjgl64.dll
+preload:rocketConnector64.dll

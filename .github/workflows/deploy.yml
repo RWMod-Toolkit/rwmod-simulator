@@ -1,0 +1,40 @@
+name: 公开源码与协议校验
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 核实公开文件范围与打包脚本
+        run: |
+          node scripts/public-source.mjs check
+          node --check scripts/release.mjs
+      - uses: actions/setup-java@v5
+        with:
+          distribution: microsoft
+          java-version: "17"
+      - name: 独立编译 JSONL 协议和事件录制
+        run: |
+          set -euo pipefail
+          # 跟随 desktop/build.gradle.kts 的 Gson 版本，升级时一并更新下载摘要。
+          version=$(sed -n 's/.*implementation("com.google.code.gson:gson:\([0-9.]*\)").*/\1/p' desktop/build.gradle.kts)
+          curl -fsSL --retry 2 "https://repo.maven.apache.org/maven2/com/google/code/gson/gson/$version/gson-$version.jar" -o gson.jar
+          echo '94855942d4992f112946d3de1c334e709237b8126d8130bf07807c018a4a2120  gson.jar' | sha256sum -c -
+          src=desktop/src/main/java/com/corrodinggames/rts/simulator
+          javac --release 17 -encoding UTF-8 -cp gson.jar -d "$RUNNER_TEMP/classes" "$src"/Simulator{Exception,Protocol,Recording}.java

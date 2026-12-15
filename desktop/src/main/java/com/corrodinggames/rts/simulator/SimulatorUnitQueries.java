@@ -1,0 +1,297 @@
+package com.corrodinggames.rts.simulator;
+
+import com.corrodinggames.rts.game.GameLogic;
+import com.corrodinggames.rts.game.units.BaseUnit;
+import com.corrodinggames.rts.game.units.OrderableUnit;
+import com.corrodinggames.rts.game.units.UnitType;
+import com.corrodinggames.rts.game.units.actions.AbstractUnitAction;
+import com.corrodinggames.rts.game.units.custom.CustomProjectileTemplate;
+import com.corrodinggames.rts.game.units.custom.CustomUnit;
+import com.corrodinggames.rts.game.units.custom.logic.CustomAction;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+
+final class SimulatorUnitQueries {
+    private SimulatorUnitQueries() {
+    }
+
+    static JsonObject units(GameLogic engine, JsonElement payload) throws SimulatorException {
+        JsonObject object = SimulatorProtocol.requireObject(payload, "units payload");
+        Set<String> unitIds = stringSet(object, "unitIds", 20);
+        Set<String> recordIds = stringSet(object, "recordIds", 2_048);
+        Set<String> names = stringSet(object, "names", 512);
+        Set<String> types = stringSet(object, "types", 512);
+        Set<String> tags = stringSet(object, "tags", 128);
+        Set<Integer> teamIds = integerSet(object, "teamIds", -1, 99);
+        Boolean alive = optionalBoolean(object, "alive");
+        Boolean selected = optionalBoolean(object, "selected");
+        Boolean custom = optionalBoolean(object, "custom");
+        int limit = Math.toIntExact(SimulatorProtocol.optionalInteger(object, "limit", 100, 1, 10_000));
+
+        ArrayList<BaseUnit> matches = new ArrayList<>();
+        for (BaseUnit unit : BaseUnit.getGlobalUnitList()) {
+            if (matches(unit, unitIds, recordIds, names, types, tags, teamIds, alive, selected, custom)) {
+                matches.add(unit);
+            }
+        }
+        matches.sort((left, right) -> Long.compareUnsigned(left.objectId, right.objectId));
+
+        JsonArray details = new JsonArray();
+        for (int i = 0; i < Math.min(limit, matches.size()); i++) {
+            details.add(unitDetails(matches.get(i)));
+        }
+        JsonObject result = new JsonObject();
+        result.addProperty("total", matches.size());
+        result.addProperty("limit", limit);
+        result.addProperty("truncated", matches.size() > limit);
+        result.add("unitDetails", details);
+        return result;
+    }
+
+    static JsonObject unitActions(JsonElement payload) throws SimulatorException {
+        JsonObject object = SimulatorProtocol.requireObject(payload, "unit_actions payload");
+        BaseUnit unit = findUnit(SimulatorProtocol.requireString(object, "unitId", 20));
+        JsonArray actions = new JsonArray();
+        JsonArray buildableUnits = new JsonArray();
+        if (unit instanceof OrderableUnit) {
+            for (AbstractUnitAction action : ((OrderableUnit) unit).getAvailableActions()) {
+                boolean locked, affordable;
+                try (var check = SimulatorLogicTrace.inspect(unit, action, "unit_actions")) {
+                    if (!action.b(unit)) continue;
+                    locked = action.isNotAvailable(unit);
+                    affordable = action.canAfford(unit, false);
+                }
+                UnitType target = action.getUnitType();
+                JsonObject item = new JsonObject();
+                item.addProperty("actionId", action.getActionIdString());
+                if (action instanceof CustomAction custom && custom.actionDef.displayName != null) {
+                    item.addProperty("actionSection", "action_" + custom.actionDef.displayName);
+                }
+                item.addProperty("recordId", SimulatorRecordIds.action(unit, action));
+                String title = action.getDisplayName(unit);
+                item.addProperty("name", title);
+                item.addProperty("title", title);
+                item.addProperty("description", action.getDescriptionForUnit(unit));
+                item.addProperty("actionType", action.getActionType().name());
+                item.addProperty("displayType", action.getActionDisplayType().name());
+                item.addProperty("visible", true);
+                item.addProperty("locked", locked);
+                item.addProperty("affordable", affordable);
+                item.addProperty("queueCount", SimulatorMutations.queueCount((OrderableUnit) unit, action));
+                item.add("price", SimulatorMutations.actionPrice(action.getDisplayText()));
+                addUnitType(item, target);
+                actions.add(item);
+                if (target != null) {
+                    JsonObject buildable = new JsonObject();
+                    buildable.addProperty("actionId", action.getActionIdString());
+                    buildable.addProperty("recordId", SimulatorRecordIds.action(unit, action));
+                    buildable.addProperty("unitType", target.getUnitTypeDescriptionShort());
+                    buildable.addProperty("unitName", target.getUnitName());
+                    buildable.addProperty("locked", locked);
+                    buildable.addProperty("affordable", affordable);
+                    buildableUnits.add(buildable);
+                }
+            }
+        }
+        JsonObject result = new JsonObject();
+        result.addProperty("unitId", Long.toUnsignedString(unit.objectId));
+        result.addProperty("recordId", SimulatorRecordIds.unit(unit));
+        result.add("actions", actions);
+        result.add("buildableUnits", buildableUnits);
+        return result;
+    }
+
+    static JsonObject unit(JsonElement payload) throws SimulatorException {
+        JsonObject object = SimulatorProtocol.requireObject(payload, "unit payload");
+        return unitDetails(findUnit(SimulatorProtocol.requireString(object, "unitId", 20)));
+    }
+
+    static JsonObject unitDetails(BaseUnit unit) {
+        UnitType type = unit.r();
+        JsonObject result = new JsonObject();
+        result.addProperty("unitId", Long.toUnsignedString(unit.objectId));
+        result.addProperty("recordId", SimulatorRecordIds.unit(unit));
+        result.addProperty("unitType", type == null ? unit.getClass().getSimpleName() : type.getUnitTypeDescriptionShort());
+        result.addProperty("unitName", type == null ? unit.getClass().getSimpleName() : type.getUnitName());
+        result.addProperty("teamId", unit.team == null ? -1 : unit.team.teamId);
+        result.addProperty("x", unit.posX);
+        result.addProperty("y", unit.posY);
+        result.addProperty("z", unit.posZ);
+        result.addProperty("direction", unit.direction);
+        result.addProperty("health", unit.currentHealth);
+        result.addProperty("maxHealth", unit.maxHealth);
+        result.addProperty("armor", unit instanceof CustomUnit ? ((CustomUnit) unit).y.armour : unit.unitArmor);
+        result.addProperty("shield", unit.shield);
+        result.addProperty("maxShield", unit.unitEnergyMax);
+        result.addProperty("energy", unit.currentEnergy);
+        result.addProperty("maxEnergy", unit.bd());
+        result.addProperty("buildProgress", unit.buildProgress);
+        result.addProperty("experience", unit.unitExperience);
+        result.add("tags", SimulatorMutations.tags(unit.getTags()));
+        result.addProperty("radius", unit.radius);
+        result.addProperty("custom", unit instanceof CustomUnit);
+        result.addProperty("selected", unit.isSelected);
+        result.addProperty("alive", isAlive(unit));
+        if (unit instanceof OrderableUnit) {
+            OrderableUnit orderable = (OrderableUnit) unit;
+            result.addProperty("moveSpeed", orderable.getMoveSpeed());
+            result.addProperty("maxTurnSpeed", orderable.getMaxTurnSpeed());
+            result.addProperty("attackRange", orderable.m());
+        } else {
+            result.add("moveSpeed", JsonNull.INSTANCE);
+            result.add("maxTurnSpeed", JsonNull.INSTANCE);
+            result.add("attackRange", JsonNull.INSTANCE);
+        }
+        addDamage(result, unit);
+        result.addProperty("dead", unit.isDead);
+        result.addProperty("destroyed", unit.isDestroyed);
+        result.addProperty("active", unit.isActive);
+        return result;
+    }
+
+    private static boolean matches(
+            BaseUnit unit,
+            Set<String> unitIds,
+            Set<String> recordIds,
+            Set<String> names,
+            Set<String> types,
+            Set<String> tags,
+            Set<Integer> teamIds,
+            Boolean alive,
+            Boolean selected,
+            Boolean custom) {
+        UnitType type = unit.r();
+        if (!unitIds.isEmpty() && !unitIds.contains(Long.toUnsignedString(unit.objectId))) return false;
+        if (!recordIds.isEmpty() && !recordIds.contains(SimulatorRecordIds.unit(unit))) return false;
+        if (!names.isEmpty() && (type == null || !names.contains(normalize(type.getUnitName())))) return false;
+        if (!types.isEmpty() && (type == null || !types.contains(normalize(type.getUnitTypeDescriptionShort())))) return false;
+        if (!teamIds.isEmpty() && !teamIds.contains(unit.team == null ? -1 : unit.team.teamId)) return false;
+        if (alive != null && alive != isAlive(unit)) return false;
+        if (selected != null && selected != unit.isSelected) return false;
+        if (custom != null && custom != (unit instanceof CustomUnit)) return false;
+        if (!tags.isEmpty()) {
+            Set<String> actual = new HashSet<>();
+            for (JsonElement tag : SimulatorMutations.tags(unit.getTags())) actual.add(normalize(tag.getAsString()));
+            if (!actual.containsAll(tags)) return false;
+        }
+        return true;
+    }
+
+    private static Set<String> stringSet(JsonObject object, String name, int maxLength) throws SimulatorException {
+        JsonElement value = object.get(name);
+        if (value == null) return Set.of();
+        if (!value.isJsonArray() || value.getAsJsonArray().size() > 1_000) {
+            throw new SimulatorException("invalid_payload", name + " 必须是最多 1000 项的字符串数组");
+        }
+        Set<String> result = new HashSet<>();
+        for (JsonElement item : value.getAsJsonArray()) {
+            if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()) {
+                throw new SimulatorException("invalid_payload", name + " 必须是字符串数组");
+            }
+            String text = item.getAsString().trim();
+            if (text.isEmpty() || text.length() > maxLength) {
+                throw new SimulatorException("invalid_payload", name + " 包含空值或过长值");
+            }
+            result.add(name.equals("unitIds") ? text : normalize(text));
+        }
+        return result;
+    }
+
+    private static Set<Integer> integerSet(JsonObject object, String name, int min, int max)
+            throws SimulatorException {
+        JsonElement value = object.get(name);
+        if (value == null) return Set.of();
+        if (!value.isJsonArray() || value.getAsJsonArray().size() > 100) {
+            throw new SimulatorException("invalid_payload", name + " 必须是最多 100 项的整数数组");
+        }
+        Set<Integer> result = new HashSet<>();
+        for (JsonElement item : value.getAsJsonArray()) {
+            if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isNumber()) {
+                throw new SimulatorException("invalid_payload", name + " 必须是整数数组");
+            }
+            try {
+                int number = item.getAsInt();
+                if (number < min || number > max || item.getAsDouble() != number) throw new NumberFormatException();
+                result.add(number);
+            } catch (NumberFormatException error) {
+                throw new SimulatorException("invalid_payload", name + " 包含范围外整数", error);
+            }
+        }
+        return result;
+    }
+
+    private static Boolean optionalBoolean(JsonObject object, String name) throws SimulatorException {
+        JsonElement value = object.get(name);
+        if (value == null) return null;
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) {
+            throw new SimulatorException("invalid_payload", name + " 必须是布尔值");
+        }
+        return value.getAsBoolean();
+    }
+
+    private static BaseUnit findUnit(String unitId) throws SimulatorException {
+        try {
+            BaseUnit unit = com.corrodinggames.rts.gameFramework.GameObject.a(Long.parseUnsignedLong(unitId), true);
+            if (unit == null) throw new SimulatorException("unit_not_found", "找不到单位：" + unitId);
+            return unit;
+        } catch (NumberFormatException error) {
+            throw new SimulatorException("invalid_payload", "unitId 格式无效", error);
+        }
+    }
+
+    private static boolean isAlive(BaseUnit unit) {
+        return !unit.isDead && !unit.isDestroyed;
+    }
+
+    private static String normalize(String value) {
+        return value.toLowerCase(Locale.ROOT);
+    }
+
+    private static void addUnitType(JsonObject result, UnitType type) {
+        if (type == null) {
+            result.add("unitType", JsonNull.INSTANCE);
+            result.add("unitName", JsonNull.INSTANCE);
+        } else {
+            result.addProperty("unitType", type.getUnitTypeDescriptionShort());
+            result.addProperty("unitName", type.getUnitName());
+        }
+    }
+
+    private static void addDamage(JsonObject result, BaseUnit unit) {
+        if (!(unit instanceof CustomUnit)) {
+            result.add("damage", JsonNull.INSTANCE);
+            result.add("directDamage", JsonNull.INSTANCE);
+            result.add("areaDamage", JsonNull.INSTANCE);
+            return;
+        }
+        CustomUnit custom = (CustomUnit) unit;
+        CustomProjectileTemplate[] projectiles = custom.unitConfig.projectileTemplatesById;
+        if (projectiles == null || projectiles.length == 0) {
+            result.add("damage", JsonNull.INSTANCE);
+            result.add("directDamage", JsonNull.INSTANCE);
+            result.add("areaDamage", JsonNull.INSTANCE);
+            return;
+        }
+        float directDamage = 0.0f;
+        float areaDamage = 0.0f;
+        for (CustomProjectileTemplate projectile : projectiles) {
+            if (projectile != null) {
+                directDamage = Math.max(directDamage, projectile.b);
+                areaDamage = Math.max(areaDamage, projectile.c);
+            }
+        }
+        float multiplier = custom.y.shootDamageMultiplier;
+        directDamage *= multiplier;
+        areaDamage *= multiplier;
+        result.addProperty("damage", Math.max(directDamage, areaDamage));
+        result.addProperty("directDamage", directDamage);
+        result.addProperty("areaDamage", areaDamage);
+    }
+}
