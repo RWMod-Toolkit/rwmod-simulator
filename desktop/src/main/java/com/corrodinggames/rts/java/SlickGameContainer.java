@@ -2,6 +2,7 @@ package com.corrodinggames.rts.java;
 
 import com.corrodinggames.rts.gameFramework.GameEngine;
 import com.corrodinggames.rts.gameFramework.MusicManager;
+import com.corrodinggames.rts.simulator.SimulatorGuiControls;
 import org.lwjgl.opengl.Display;
 import org.newdawn.slick.*;
 
@@ -105,7 +106,12 @@ public class SlickGameContainer extends AppGameContainer {
             graphics.resetFont();
             graphics.resetLineWidth();
             graphics.setAntiAlias(false);
-            this.game.render(this, graphics);
+            SimulatorGuiControls.beginRender();
+            try {
+                this.game.render(this, graphics);
+            } finally {
+                SimulatorGuiControls.endRender();
+            }
             graphics.resetTransform();
             if (isShowingFPS()) {
                 getDefaultFont().drawString(10.0f, 10.0f, "FPS: " + this.recordedFPS);

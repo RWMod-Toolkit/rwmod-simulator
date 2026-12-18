@@ -34,6 +34,7 @@ final class SimulatorUnitQueries {
         Boolean selected = optionalBoolean(object, "selected");
         Boolean custom = optionalBoolean(object, "custom");
         int limit = Math.toIntExact(SimulatorProtocol.optionalInteger(object, "limit", 100, 1, 10_000));
+        int offset = Math.toIntExact(SimulatorProtocol.optionalInteger(object, "offset", 0, 0, Integer.MAX_VALUE));
 
         ArrayList<BaseUnit> matches = new ArrayList<>();
         for (BaseUnit unit : BaseUnit.getGlobalUnitList()) {
@@ -44,19 +45,24 @@ final class SimulatorUnitQueries {
         matches.sort((left, right) -> Long.compareUnsigned(left.objectId, right.objectId));
 
         JsonArray details = new JsonArray();
-        for (int i = 0; i < Math.min(limit, matches.size()); i++) {
+        for (int i = offset; i < matches.size() && i - offset < limit; i++) {
             details.add(unitDetails(matches.get(i)));
         }
         JsonObject result = new JsonObject();
         result.addProperty("total", matches.size());
         result.addProperty("limit", limit);
-        result.addProperty("truncated", matches.size() > limit);
+        if (object.has("offset")) result.addProperty("offset", offset);
+        result.addProperty("truncated", matches.size() - offset > limit);
         result.add("unitDetails", details);
         return result;
     }
 
     static JsonObject unitActions(JsonElement payload) throws SimulatorException {
         JsonObject object = SimulatorProtocol.requireObject(payload, "unit_actions payload");
+        boolean paged = object.has("offset") || object.has("limit");
+        int offset = Math.toIntExact(SimulatorProtocol.optionalInteger(object, "offset", 0, 0, Integer.MAX_VALUE));
+        int limit = Math.toIntExact(SimulatorProtocol.optionalInteger(object, "limit", paged ? 100 : Integer.MAX_VALUE, 1, 10_000));
+        int visible = 0;
         BaseUnit unit = findUnit(SimulatorProtocol.requireString(object, "unitId", 20));
         JsonArray actions = new JsonArray();
         JsonArray buildableUnits = new JsonArray();
@@ -65,6 +71,7 @@ final class SimulatorUnitQueries {
                 boolean locked, affordable;
                 try (var check = SimulatorLogicTrace.inspect(unit, action, "unit_actions")) {
                     if (!action.b(unit)) continue;
+                    if (visible++ < offset || actions.size() >= limit) continue;
                     locked = action.isNotAvailable(unit);
                     affordable = action.canAfford(unit, false);
                 }
@@ -105,6 +112,12 @@ final class SimulatorUnitQueries {
         result.addProperty("recordId", SimulatorRecordIds.unit(unit));
         result.add("actions", actions);
         result.add("buildableUnits", buildableUnits);
+        if (paged) {
+            result.addProperty("total", visible);
+            result.addProperty("offset", offset);
+            result.addProperty("limit", limit);
+            result.addProperty("truncated", visible - offset > limit);
+        }
         return result;
     }
 

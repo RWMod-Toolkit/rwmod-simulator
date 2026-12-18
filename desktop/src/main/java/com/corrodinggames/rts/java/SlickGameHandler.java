@@ -14,6 +14,7 @@ import com.corrodinggames.rts.gameFramework.graphics.NullGraphicsRenderer;
 import com.corrodinggames.rts.gameFramework.steam.DisabledSteamEngine;
 import com.corrodinggames.rts.gameFramework.utility.SlickToAndroidKeycodes;
 import com.corrodinggames.rts.simulator.SimulatorHooks;
+import com.corrodinggames.rts.simulator.SimulatorGuiControls;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -166,7 +167,7 @@ public class SlickGameHandler extends BasicGame {
             this.a.setTargetFrameRate(120);
         }
         boolean z = false;
-        if (this.e.settingsEngine.enableMouseCapture && ((!this.e.settingsEngine.slick2dFullScreen || this.e.isMenuOpen) && !this.e.isStopped && !this.e.shouldSkipUpdate(false) && this.e.isLoading)) {
+        if (!SimulatorHooks.isActive() && this.e.settingsEngine.enableMouseCapture && ((!this.e.settingsEngine.slick2dFullScreen || this.e.isMenuOpen) && !this.e.isStopped && !this.e.shouldSkipUpdate(false) && this.e.isLoading)) {
             z = true;
         }
         if (z != this.v) {
@@ -177,7 +178,7 @@ public class SlickGameHandler extends BasicGame {
             }
             if (this.v) {
             }
-            if (!this.v) {
+            if (!this.v && !SimulatorHooks.isActive()) {
                 Mouse.setCursorPosition((int) (this.w * this.P), (int) (Display.getHeight() - (this.x * this.P)));
             }
             GameEngine.isMouseCaptured = this.v;
@@ -618,7 +619,7 @@ public class SlickGameHandler extends BasicGame {
         long jCurrentTimeMillis = System.currentTimeMillis();
         float f = (jCurrentTimeMillis - this.U) * 0.060000002f;
         this.U = jCurrentTimeMillis;
-        if (this.v && this.u && gameContainer.hasFocus()) {
+        if (!SimulatorHooks.isActive() && this.v && this.u && gameContainer.hasFocus()) {
             Mouse.setCursorPosition(this.S, this.T);
         }
         if (!this.r) {
@@ -656,6 +657,7 @@ public class SlickGameHandler extends BasicGame {
                 a(width, height);
             }
         }
+        if (SimulatorHooks.isGuiReady()) SimulatorGuiControls.beforeFrame(this);
         float f3 = this.R;
         this.b.a(f2);
         if (this.e.settingsEngine.liveReloading) {
@@ -749,6 +751,7 @@ public class SlickGameHandler extends BasicGame {
         }
         this.b.p.postUpdate();
         SimulatorHooks.guiFrameCompleted();
+        if (SimulatorHooks.isGuiReady()) SimulatorGuiControls.afterFrame();
         a(graphics);
         if (this.i) {
             graphics.clear();

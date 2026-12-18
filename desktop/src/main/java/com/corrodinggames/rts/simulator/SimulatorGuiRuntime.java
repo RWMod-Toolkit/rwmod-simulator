@@ -86,8 +86,10 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
         if (this.closed.get()) {
             throw new SimulatorException("session_stopped", "有头仿真会话已停止");
         }
+        if ("gui".equals(type)) return SimulatorGuiControls.execute(payload);
         CompletableFuture<JsonElement> result = new CompletableFuture<>();
         this.engine.queueGameThreadTask(() -> {
+            if (result.isDone() || this.closed.get()) return;
             try {
                 result.complete(dispatch(type, payload));
             } catch (Throwable error) {
@@ -97,9 +99,11 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
         try {
             return result.get(30, TimeUnit.SECONDS);
         } catch (InterruptedException error) {
+            result.cancel(false);
             Thread.currentThread().interrupt();
             throw new SimulatorException("request_interrupted", "请求线程被中断", error);
         } catch (TimeoutException error) {
+            result.cancel(false);
             throw new SimulatorException("request_timeout", "请求等待 GUI 游戏线程超时", error);
         } catch (ExecutionException error) {
             Throwable cause = error.getCause();

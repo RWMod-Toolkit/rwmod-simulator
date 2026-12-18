@@ -172,6 +172,20 @@ node .\rwmod.mjs sim gui `
 
 加载完成后的首屏就是原版“沙盒编辑器 → Advanced”界面，不显示普通主菜单。点击胜负结算页的 `Finish game`、齿轮菜单中的“退出游戏”或窗口关闭按钮都会直接结束模拟器，不会进入多人游戏、战役、遭遇战、挑战任务、无尽生存或帮助页面。
 
+### Agent 后台窗口控制
+
+GUI 会话通过已有的本机握手通道接受 `gui` 请求。截图直接读取本会话的渲染目标，点击与滚轮使用游戏内部事件。无需向操作系统发送鼠标事件。窗口最小化时需要显卡支持离屏帧缓冲区。启动新窗口时系统仍可能激活窗口。
+
+| 请求 payload | 用途 |
+| --- | --- |
+| `{"action":"screenshot"}` | 返回画面宽高及 Base64 PNG。CLI 为 `sim screenshot`，MCP 为 `sim_screenshot`。 |
+| `{"action":"click","x":100,"y":80}` | 在两个渲染帧中依次按下和释放左键。 |
+| `{"action":"scroll","x":100,"y":80,"steps":-2}` | 在指定位置向下滚动两步，正数向上。每次最多 30 步。 |
+
+坐标为游戏帧左上角起算的像素。窗口尺寸变化后需重新截图。每个会话同时处理一个窗口操作，冲突返回 `gui_busy`。输入成功表示事件已送达，操作结果需再从新帧或状态查询确认。截图超过协议大小时请调小窗口。
+
+要读单位列表或行动菜单，优先用 `units`、`unit_actions` 的 `offset` 和 `limit`。单位按对象 ID 排序，行动按引擎可见顺序分页，`buildableUnits` 仅包含该页对应的生产项。无头与 GUI 会话均可使用。以下命令可在 GUI 加载完成后运行。
+
 ```powershell
 node .\rwmod.mjs sim list --project $mod --json
 node .\rwmod.mjs sim spawn tank --project $mod --session "<sessionId>" --team 0 --x 700 --y 400 --json
