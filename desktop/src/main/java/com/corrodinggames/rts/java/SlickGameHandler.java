@@ -751,7 +751,7 @@ public class SlickGameHandler extends BasicGame {
         }
         this.b.p.postUpdate();
         SimulatorHooks.guiFrameCompleted();
-        if (SimulatorHooks.isGuiReady()) SimulatorGuiControls.afterFrame();
+        if (SimulatorHooks.isGuiReady()) SimulatorGuiControls.afterFrame((GameLogic) this.e);
         a(graphics);
         if (this.i) {
             graphics.clear();

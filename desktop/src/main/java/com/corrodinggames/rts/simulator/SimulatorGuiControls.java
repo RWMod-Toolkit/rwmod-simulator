@@ -1,6 +1,9 @@
 package com.corrodinggames.rts.simulator;
 
 import com.corrodinggames.rts.java.SlickGameHandler;
+import com.corrodinggames.rts.game.GameLogic;
+import com.corrodinggames.rts.game.units.BaseUnit;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.awt.image.BufferedImage;
@@ -47,7 +50,9 @@ public final class SimulatorGuiControls {
         }
     }
 
-    private record Frame(int width, int height, byte[] rgba) {}
+    private static long frameNumber;
+
+    private record Frame(int width, int height, byte[] rgba, JsonObject metadata) {}
 
     static JsonElement execute(JsonElement payload) throws SimulatorException {
         Request request = new Request(SimulatorProtocol.requireObject(payload, "gui"));
@@ -58,7 +63,10 @@ public final class SimulatorGuiControls {
             result.addProperty("action", request.action);
             result.addProperty("width", frame.width);
             result.addProperty("height", frame.height);
-            if (frame.rgba != null) result.addProperty("png", encode(frame));
+            if (frame.rgba != null) {
+                result.addProperty("png", encode(frame));
+                result.add("frame", frame.metadata);
+            }
             return result;
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
@@ -158,7 +166,8 @@ public final class SimulatorGuiControls {
         }
     }
 
-    public static void afterFrame() {
+    public static void afterFrame(GameLogic game) {
+        frameNumber++;
         Request r = pending.get();
         if (r == null || r.done.isDone()) return;
         int w = Display.getWidth(), h = Display.getHeight();
@@ -180,9 +189,18 @@ public final class SimulatorGuiControls {
                 GL11.glReadPixels(0, 0, w, h, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
                 byte[] rgba = new byte[size];
                 pixels.get(rgba);
-                r.done.complete(new Frame(w, h, rgba));
+                JsonObject metadata = new JsonObject();
+                metadata.addProperty("number", frameNumber);
+                metadata.addProperty("tick", game.currentTick);
+                metadata.addProperty("paused", game.gameSpeed == 0.0f);
+                JsonArray selected = new JsonArray();
+                for (BaseUnit unit : BaseUnit.getGlobalUnitList()) {
+                    if (unit.isSelected) selected.add(Long.toUnsignedString(unit.objectId));
+                }
+                metadata.add("selectedUnitIds", selected);
+                r.done.complete(new Frame(w, h, rgba, metadata));
             } else if (r.phase == 2) {
-                r.done.complete(new Frame(w, h, null));
+                r.done.complete(new Frame(w, h, null, null));
             }
         } catch (Exception e) {
             r.done.completeExceptionally(e);

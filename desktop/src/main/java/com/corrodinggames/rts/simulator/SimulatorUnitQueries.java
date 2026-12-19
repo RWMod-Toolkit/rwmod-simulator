@@ -90,6 +90,12 @@ final class SimulatorUnitQueries {
                 item.addProperty("displayType", action.getActionDisplayType().name());
                 item.addProperty("visible", true);
                 item.addProperty("locked", locked);
+                if (locked && action instanceof CustomAction) {
+                    String message = action.getIcon(unit);
+                    if (message != null && !message.isBlank()) {
+                        item.addProperty("lockMessage", message.substring(0, Math.min(1024, message.length())));
+                    }
+                }
                 item.addProperty("affordable", affordable);
                 item.addProperty("queueCount", SimulatorMutations.queueCount((OrderableUnit) unit, action));
                 item.add("price", SimulatorMutations.actionPrice(action.getDisplayText()));

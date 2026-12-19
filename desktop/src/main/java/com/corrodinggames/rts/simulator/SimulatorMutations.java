@@ -1042,6 +1042,7 @@ final class SimulatorMutations {
     private static AbstractUnitAction findBuildAction(OrderableUnit unit, String target)
             throws SimulatorException {
         AbstractUnitAction matchedType = null;
+        StringBuilder candidates = new StringBuilder();
         for (AbstractUnitAction action : unit.getAvailableActions()) {
             UnitType unitType = action.getUnitType();
             if (action.getActionType() != ActionType.placeBuilding || unitType == null) {
@@ -1051,12 +1052,13 @@ final class SimulatorMutations {
                 return action;
             }
             if (unitType.getUnitTypeDescriptionShort().equalsIgnoreCase(target)) {
-                if (matchedType != null) {
-                    throw new SimulatorException(
-                            "build_target_ambiguous", "建筑类型匹配多个行动，请改用 actionId：" + target);
-                }
+                if (matchedType != null && candidates.length() == 0) candidates.append(matchedType.getActionIdString());
+                if (matchedType != null && candidates.length() < 512) candidates.append(", ").append(action.getActionIdString());
                 matchedType = action;
             }
+        }
+        if (candidates.length() > 0) {
+            throw new SimulatorException("build_target_ambiguous", "建筑 " + target + " 匹配多个行动，请指定 actionId：" + candidates);
         }
         if (matchedType == null) {
             throw new SimulatorException("build_not_available", "建筑不在单位的可放置建筑列表中：" + target);

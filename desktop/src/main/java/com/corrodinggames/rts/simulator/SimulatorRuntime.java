@@ -554,7 +554,12 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
                     throw new SimulatorException("invalid_payload", "step count 累计超出范围");
                 }
                 this.stepBudget += count;
-                break;
+                JsonObject response = status();
+                long tick = this.engine.tickNumber();
+                response.addProperty("acceptedTick", tick);
+                response.addProperty("targetTick", tick + this.stepBudget);
+                response.addProperty("completed", false);
+                return response;
             case "stop":
                 this.running = false;
                 break;
@@ -590,7 +595,11 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
             }
             value = logic.read(unit);
         } catch (RuntimeException e) {
-            throw new SimulatorException("invalid_logic_boolean", "LogicBoolean 表达式无效", e);
+            Throwable cause = e;
+            for (int i = 0; i < 4 && cause.getCause() != null; i++) cause = cause.getCause();
+            String reason = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
+            throw new SimulatorException("invalid_logic_boolean", "LogicBoolean 表达式无效，单位 " + unitId
+                    + " (" + unit.r().getUnitTypeDescriptionShort() + ")：" + reason.substring(0, Math.min(320, reason.length())), e);
         }
         JsonObject result = new JsonObject();
         result.addProperty("kind", "logicBoolean");
