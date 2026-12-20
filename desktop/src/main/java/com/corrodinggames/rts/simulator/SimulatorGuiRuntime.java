@@ -2,6 +2,7 @@ package com.corrodinggames.rts.simulator;
 
 import com.corrodinggames.rts.game.GameLogic;
 import com.corrodinggames.rts.game.units.BaseUnit;
+import com.corrodinggames.rts.game.units.EditorOrBuilder;
 import com.corrodinggames.rts.game.units.custom.CustomUnitConfig;
 import com.corrodinggames.rts.gameFramework.GameEngine;
 import com.google.gson.JsonArray;
@@ -22,6 +23,8 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
     private final Thread shutdownHook;
     private final AtomicBoolean closed = new AtomicBoolean();
     private float resumeSpeed = 1.0f;
+    private Float previousSpeed;
+    private float previousResumeSpeed;
 
     private SimulatorGuiRuntime(
             GameLogic engine,
@@ -144,6 +147,8 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
         SimulatorState.Snapshot state = SimulatorState.capture(this.engine);
         JsonObject result = new JsonObject();
         result.addProperty("mode", "gui");
+        result.addProperty("gameSpeed", this.engine.gameSpeed);
+        result.addProperty("gameTimeMillis", this.engine.gameTimeMillis);
         result.addProperty("tick", this.engine.currentTick);
         result.addProperty("epoch", 0);
         result.addProperty("seed", this.engine.globalSeed);
@@ -175,6 +180,27 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
         JsonObject object = SimulatorProtocol.requireObject(payload, "control payload");
         String action = SimulatorProtocol.requireString(object, "action", 32);
         switch (action) {
+            case "fastForward": {
+                int speed = Math.toIntExact(SimulatorProtocol.requireInteger(object, "speed", 1, 10));
+                if (speed > 5 && speed != 10) throw new SimulatorException("invalid_payload", "快进档位为 1、2、3、4、5、10");
+                if (previousSpeed == null) {
+                    previousSpeed = engine.gameSpeed;
+                    previousResumeSpeed = resumeSpeed;
+                }
+                for (int i = 0; i < 6 && engine.gameSpeed != speed; i++) EditorOrBuilder.clickFastForward();
+                if (engine.gameSpeed != speed) throw new SimulatorException("unsupported_control", "编辑器未切至目标档位");
+                resumeSpeed = engine.gameSpeed;
+                JsonObject receipt = status();
+                receipt.addProperty("requestedSpeed", speed);
+                return receipt;
+            }
+            case "restoreSpeed":
+                if (previousSpeed != null) {
+                    engine.gameSpeed = previousSpeed;
+                    resumeSpeed = previousResumeSpeed;
+                    previousSpeed = null;
+                }
+                break;
             case "pause":
                 if (this.engine.gameSpeed != 0.0f) {
                     this.resumeSpeed = this.engine.gameSpeed;

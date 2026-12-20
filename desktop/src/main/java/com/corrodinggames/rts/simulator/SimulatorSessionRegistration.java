@@ -66,7 +66,16 @@ public final class SimulatorSessionRegistration implements AutoCloseable {
         registration.addProperty("aiDifficulty", engine.networkEngine.roomSettings.aiDifficulty);
         if (projectHash != null) registration.addProperty("projectHash", projectHash);
         if (dependencyHash != null) registration.addProperty("dependencyHash", dependencyHash);
-        registration.addProperty("initialStateHash", SimulatorState.capture(engine).hash());
+        SimulatorState.Snapshot initial = SimulatorState.capture(engine);
+        registration.addProperty("initialStateHash", initial.hash());
+        JsonObject opening = new JsonObject();
+        opening.addProperty("mode", SimulatorHooks.isGuiReady() ? "gui" : "headless");
+        opening.addProperty("tick", engine.currentTick);
+        opening.addProperty("gameTimeMillis", engine.gameTimeMillis);
+        opening.add("teamsHash", initial.hashes().get("teams"));
+        opening.add("unitsHash", initial.hashes().get("units"));
+        opening.add("rngHash", initial.hashes().get("rng"));
+        registration.add("opening", opening);
         registration.addProperty("startedAt", Instant.now().toString());
         Path temporary = Files.createTempFile(directory, "." + sessionId + ".", ".tmp");
         try {

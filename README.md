@@ -220,7 +220,9 @@ node .\rwmod.mjs sim freeze-ai on --project $mod --session "<sessionId>" --json
 
 `select-unit` 会清空现有选择并按对象 ID 模拟单选，`center-camera` 将镜头居中到指定存活单位。`position-action` 的 `action` 目标使用 `unit-actions` 返回的 `actionId`；`build` 目标可使用 `unitType` 或无歧义的 `actionId`，并沿用原版行动可见性、锁定、资源、距离、地形和碰撞判定。资源操作支持 `add`、`subtract`、`set`；队伍全局标签和单位本体标签支持 `add`、`remove`、`set`。`set-unit` 仅开放 `x`、`y`、`z`、`direction`、`health`、`maxHealth`、`armor`、`shield`、`maxShield`、`energy`、`maxEnergy`、`buildProgress`、`experience`、`moveSpeed`、`maxTurnSpeed`、`attackRange`、`shootDamageMultiplier`，不会按任意 Java 字段名写入。选择单位和移动镜头需要有头沙盒。headless 支持读取和修改资源、记忆值、行动队列等状态。验证真实扣费、可用条件或队列行为时，请走正常行动路径。调试触发只适合隔离效果。
 
-`trigger-action` 的行动名是配置节名去掉 `action_` 或 `hiddenAction_` 后的部分；两类行动都会跳过价格、可见性、锁定和顶层 `requireConditional` 后立即执行。
+`trigger-action` 的行动名是配置节名去掉 `action_` 或 `hiddenAction_` 后的部分；默认 `--mode direct` 跳过顶层 `requireConditional`，`--mode conditional` 按原版求值后决定是否执行。两种调试方式均跳过价格、队列、可见性和锁定。回执提供 `triggered`、`hasCondition` 和 `bypassed`。连锁子行动按引擎条件执行。
+
+使用同版本源码工具包可通过 `sim control fastForward 5` 直接调用 GUI 编辑器的快进动作。支持 1、2、3、4、5、10 倍，回执包含游戏时钟和实际档位。退出前使用 `sim control restoreSpeed` 恢复本轮第一次切换前的速度及暂停状态。`sim opening` 可比较两局登记时的开局摘要，包括逻辑 Tick、游戏时钟和队伍、单位及随机状态哈希。
 
 多个模组可重复传入 `--mod`，顺序就是加载顺序：
 

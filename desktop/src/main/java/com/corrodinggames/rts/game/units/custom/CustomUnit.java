@@ -3089,13 +3089,22 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
     }
 
     public boolean a(AbstractUnitAction abstractUnitAction, PointF pointF, BaseUnit baseUnit, int i) {
+        return runAction(abstractUnitAction, pointF, baseUnit, i, null);
+    }
+
+    // 调试只改变本次调用的顶层检查，不改写共享行动定义或嵌套行动。
+    public boolean triggerForSimulator(CustomAction action, PointF point, boolean checkCondition) {
+        return runAction(action, point, null, 0, checkCondition);
+    }
+
+    private boolean runAction(AbstractUnitAction abstractUnitAction, PointF pointF, BaseUnit baseUnit, int i, Boolean checkCondition) {
         try (var scope = SimulatorLogicTrace.action(this, abstractUnitAction, baseUnit, i)) {
-            boolean handled = executeCustomAction(abstractUnitAction, pointF, baseUnit, i);
+            boolean handled = executeCustomAction(abstractUnitAction, pointF, baseUnit, i, checkCondition);
             return scope == null ? handled : scope.result(handled);
         }
     }
 
-    private boolean executeCustomAction(AbstractUnitAction abstractUnitAction, PointF pointF, BaseUnit baseUnit, int i) {
+    private boolean executeCustomAction(AbstractUnitAction abstractUnitAction, PointF pointF, BaseUnit baseUnit, int i, Boolean checkCondition) {
         BaseUnit unit;
         GameEngine gameEngine = GameEngine.getInstance();
         if (i > 10) {
@@ -3105,9 +3114,10 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         if (abstractUnitAction instanceof CustomAction) {
             CustomAction customAction = (CustomAction) abstractUnitAction;
             CustomActionDef customActionDef = customAction.actionDef;
-            if (customActionDef.requireConditional != null && !SimulatorLogicTrace.test(this, customAction,
+            if (!Boolean.FALSE.equals(checkCondition) && customActionDef.requireConditional != null && !SimulatorLogicTrace.test(this, customAction,
                     "requireConditional", customActionDef.requireConditional.read(this))) {
-                return true;
+                // 原版把条件为假视作已处理，调试回执则需区分是否执行。
+                return checkCondition == null;
             }
             boolean z = false;
             if (customActionDef.addEnergy != null) {

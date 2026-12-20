@@ -926,6 +926,10 @@ public class EditorOrBuilder extends LandUnit implements UnitPathPoints {
             return false;
         }
     };
+    public static void clickFastForward() {
+        x.onClicked(null, false);
+    }
+
     static AbstractUnitAction x = new NoneAction("fastForward") { // from class: com.corrodinggames.rts.game.units.h.8
         @Override // com.corrodinggames.rts.game.units.actions.AbstractUnitAction
         /* JADX INFO: renamed from: a */

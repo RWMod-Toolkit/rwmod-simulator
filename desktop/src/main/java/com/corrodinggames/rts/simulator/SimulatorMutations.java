@@ -53,7 +53,7 @@ final class SimulatorMutations {
             case "executePositionAction" -> executePositionAction(object);
             case "killUnits" -> killUnits(object);
             case "setUnitProperty" -> setUnitProperty(object);
-            case "triggerAction" -> triggerAction(object);
+            case "triggerAction", "triggerConditionalAction" -> triggerAction(object, kind.equals("triggerConditionalAction"));
             case "resource" -> resource(object);
             case "memory" -> memory(object);
             case "teamTag" -> teamTag(object);
@@ -67,7 +67,7 @@ final class SimulatorMutations {
         JsonObject object = SimulatorProtocol.requireObject(payload, "mutation payload");
         String kind = SimulatorProtocol.requireString(object, "kind", 64);
         return switch (kind) {
-            case "completeAction", "queueAction", "executePositionAction", "killUnits", "setUnitProperty", "triggerAction",
+            case "completeAction", "queueAction", "executePositionAction", "killUnits", "setUnitProperty", "triggerAction", "triggerConditionalAction",
                     "resource", "memory", "teamTag", "unitTag", "freezeAi" -> apply(object);
             default -> throw new SimulatorException("unsupported_mutation", "headless 不支持 mutation kind：" + kind);
         };
@@ -596,7 +596,7 @@ final class SimulatorMutations {
         return result;
     }
 
-    private static JsonObject triggerAction(JsonObject object) throws SimulatorException {
+    private static JsonObject triggerAction(JsonObject object, boolean conditional) throws SimulatorException {
         String unitId = SimulatorProtocol.requireString(object, "unitId", 20);
         String actionName = SimulatorProtocol.requireString(object, "actionName", 512).trim();
         if (actionName.isEmpty()) {
@@ -619,15 +619,14 @@ final class SimulatorMutations {
         PointF point = new PointF();
         point.x = unit.posX;
         point.y = unit.posY;
-        boolean triggered;
-        // 调试入口只绕过顶层触发条件，行动内部的目标与连锁语义仍由原版处理。
-        try {
-            customAction.actionDef.requireConditional = null;
-            triggered = unit.a(action, point, null, 0);
-        } finally {
-            customAction.actionDef.requireConditional = condition;
-        }
+        boolean triggered = unit.triggerForSimulator(customAction, point, conditional);
         JsonObject result = result("triggerAction");
+        result.addProperty("mode", conditional ? "conditional" : "direct");
+        result.addProperty("hasCondition", condition != null);
+        JsonArray bypassed = new JsonArray();
+        if (condition != null && !conditional) bypassed.add("requireConditional");
+        for (String item : new String[]{"price", "queue", "visibility", "lock"}) bypassed.add(item);
+        result.add("bypassed", bypassed);
         result.addProperty("unitId", unitId);
         result.addProperty("actionName", actionName);
         result.addProperty("triggered", triggered);
