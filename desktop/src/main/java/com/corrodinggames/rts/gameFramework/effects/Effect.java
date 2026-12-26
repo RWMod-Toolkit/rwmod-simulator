@@ -9,6 +9,7 @@ import com.corrodinggames.rts.gameFramework.graphics.GamePaint;
 import com.corrodinggames.rts.gameFramework.graphics.GraphicsEngine;
 import com.corrodinggames.rts.gameFramework.graphics.ShaderProgram;
 import com.corrodinggames.rts.gameFramework.utility.GameViewUtils;
+import com.corrodinggames.rts.simulator.SimulatorLogicTrace;
 
 import java.io.IOException;
 
@@ -17,6 +18,7 @@ import java.io.IOException;
 public final class Effect {
     private final EffectManager ay;
     public GameObject b;
+    public GameObject audioEmitter;
     public boolean c;
     public boolean d;
     public int g;
@@ -127,6 +129,8 @@ public final class Effect {
             this.o = false;
             this.ay.activeEffectsCount--;
             EffectManager.useStrictCounting = true;
+            GameObject emitter = audioEmitter;
+            audioEmitter = null;
             if (this.a.alsoEmitEffectsOnDeath != null && this.A < 20) {
                 float f = this.I;
                 float f2 = this.J;
@@ -136,7 +140,9 @@ public final class Effect {
                     f2 += this.b.posY;
                     f3 += this.b.posZ;
                 }
-                this.a.alsoEmitEffectsOnDeath.a(f, f2, f3, this.Y, this.b, 0, this.A);
+                try (var cause = SimulatorLogicTrace.resume(this)) {
+                    this.a.alsoEmitEffectsOnDeath.emit(f, f2, f3, this.Y, this.b, emitter, 0, this.A);
+                }
             }
         }
     }
@@ -146,6 +152,7 @@ public final class Effect {
         this.a = EffectTemplate.defaultEffectTemplate;
         this.q = EffectQuality.verylow;
         this.b = null;
+        audioEmitter = null;
         this.c = false;
         this.d = false;
         this.e = true;
@@ -214,6 +221,7 @@ public final class Effect {
         this.q = effect.q;
         this.g = effect.g;
         this.b = effect.b;
+        audioEmitter = effect.audioEmitter;
         this.c = effect.c;
         this.d = effect.d;
         this.e = effect.e;
@@ -356,7 +364,9 @@ public final class Effect {
                         f3 += this.b.posY;
                         f4 += this.b.posZ;
                     }
-                    this.a.trailEffect.a(f2, f3, f4, this.Y, this.b, 0, this.A);
+                    try (var cause = SimulatorLogicTrace.related(this)) {
+                        this.a.trailEffect.emit(f2, f3, f4, this.Y, this.b, audioEmitter, 0, this.A);
+                    }
                 }
             }
         }

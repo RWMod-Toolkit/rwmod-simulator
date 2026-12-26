@@ -26,7 +26,11 @@ public final class SimulatorEventStream implements AutoCloseable {
     private final ArrayDeque<StoredEvent> events = new ArrayDeque<>();
     private final ArrayDeque<StoredEvent> traceEvents = new ArrayDeque<>();
     private final ArrayList<PendingEvent> transaction = new ArrayList<>();
-    private final Map<String, Long> reliableAcks = new HashMap<>();
+    // 以对象身份区分同名客户端注销前后的两次订阅。
+    static final class Subscription {
+        private long cursor;
+    }
+    private final Map<String, Subscription> reliableAcks = new HashMap<>();
     private SimulatorRecording recording;
     private long nextSequence = 1;
     private long latestReliableSequence;
@@ -261,8 +265,8 @@ public final class SimulatorEventStream implements AutoCloseable {
         if (this.reliableAcks.isEmpty() || this.retainedBytes < this.limitBytes) {
             return false;
         }
-        for (long ack : this.reliableAcks.values()) {
-            if (ack < this.latestReliableSequence) {
+        for (Subscription ack : this.reliableAcks.values()) {
+            if (ack.cursor < this.latestReliableSequence) {
                 return true;
             }
         }
@@ -282,19 +286,31 @@ public final class SimulatorEventStream implements AutoCloseable {
     }
 
     // 仅网络线程合并连续的 Tick。达到目标、积压一页或逼近背压就立即交给引擎取快照。
-    synchronized void awaitEvents(long cursor, long target, long waitMs) throws InterruptedException {
+    synchronized Subscription awaitEvents(JsonObject request, long cursor, long target, long waitMs)
+            throws InterruptedException, SimulatorException {
+        Subscription subscription = null;
+        if (request.has("clientId")) {
+            subscription = this.reliableAcks.get(SimulatorProtocol.requireString(request, "clientId", 128));
+            // 首次登记和注销直接排入引擎队列，不能让后续请求越过。
+            if (subscription == null || !optionalBoolean(request, "reliable", true)) return null;
+        }
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs);
         while (cursor >= this.minimumReliableCursor && cursor <= this.latestReliableSequence
                 && this.latestReliableSequence - cursor < 64 && this.retainedBytes < this.limitBytes * 3 / 4) {
             StoredEvent last = this.events.peekLast();
-            if (last != null && last.value().get("tick").getAsLong() >= target) return;
+            if (last != null && last.value().get("tick").getAsLong() >= target) break;
             long remaining = deadline - System.nanoTime();
-            if (remaining <= 0) return;
+            if (remaining <= 0) break;
             TimeUnit.NANOSECONDS.timedWait(this, remaining);
         }
+        return subscription;
     }
 
-    public synchronized JsonObject query(JsonElement payload) throws SimulatorException {
+    public JsonObject query(JsonElement payload) throws SimulatorException {
+        return query(payload, null);
+    }
+
+    synchronized JsonObject query(JsonElement payload, Subscription subscription) throws SimulatorException {
         JsonObject object = SimulatorProtocol.requireObject(payload, "events payload");
         int limit = Math.toIntExact(SimulatorProtocol.optionalInteger(object, "limit", 100, 1, 1_000));
         long cursor = SimulatorProtocol.optionalInteger(
@@ -310,6 +326,9 @@ public final class SimulatorEventStream implements AutoCloseable {
         boolean reliable = false;
         if (hasClientId) {
             clientId = SimulatorProtocol.requireString(object, "clientId", 128);
+            if (subscription != null && this.reliableAcks.get(clientId) != subscription) {
+                throw new SimulatorException("subscription_changed", "等待期间可靠事件订阅已注销或重新登记");
+            }
             if (!clientId.matches("[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}")) {
                 throw new SimulatorException("invalid_payload", "clientId 格式无效");
             }
@@ -338,7 +357,8 @@ public final class SimulatorEventStream implements AutoCloseable {
         }
         if (clientId != null) {
             if (reliable) {
-                this.reliableAcks.merge(clientId, ackCursor, Math::max);
+                Subscription current = this.reliableAcks.computeIfAbsent(clientId, ignored -> new Subscription());
+                current.cursor = Math.max(current.cursor, ackCursor);
             } else {
                 this.reliableAcks.remove(clientId);
             }
@@ -511,8 +531,8 @@ public final class SimulatorEventStream implements AutoCloseable {
             return;
         }
         long minimumAck = Long.MAX_VALUE;
-        for (long ack : this.reliableAcks.values()) {
-            minimumAck = Math.min(minimumAck, ack);
+        for (Subscription ack : this.reliableAcks.values()) {
+            minimumAck = Math.min(minimumAck, ack.cursor);
         }
         while (!this.events.isEmpty() && this.events.peekFirst().sequence() <= minimumAck) {
             StoredEvent discarded = this.events.removeFirst();

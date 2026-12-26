@@ -3524,6 +3524,7 @@ public abstract class OrderableUnit extends UnitBase {
         if (this.waypointCount > 0) {
             onCurrentWaypointRemoved(this.waypoints[0]);
         }
+        if (this.waypointCount == 29) SimulatorLogicTrace.waypoint(this, getLastWaypoint(), "remove");
         UnitCommand unitCommand = this.waypoints[29];
         for (int i = 29; i >= 1; i--) {
             this.waypoints[i] = this.waypoints[i - 1];
@@ -3654,6 +3655,7 @@ public abstract class OrderableUnit extends UnitBase {
     public UnitCommand appendWaypointCopy(UnitCommand unitCommand) {
         UnitCommand unitCommandAppendWaypoint = appendWaypoint();
         unitCommandAppendWaypoint.copyFrom(unitCommand);
+        SimulatorLogicTrace.waypoint(this, unitCommandAppendWaypoint, "append");
         return unitCommandAppendWaypoint;
     }
 
@@ -3694,6 +3696,7 @@ public abstract class OrderableUnit extends UnitBase {
         if (this.waypointCount == 1) {
             advanceWaypoint();
         } else {
+            SimulatorLogicTrace.waypoint(this, getLastWaypoint(), "remove");
             this.waypointCount--;
         }
     }
@@ -3759,6 +3762,7 @@ public abstract class OrderableUnit extends UnitBase {
         }
         if (this.waypoints.length > 0) {
             UnitCommand unitCommand = this.waypoints[i];
+            SimulatorLogicTrace.waypoint(this, unitCommand, "remove");
             for (int i2 = i; i2 < this.waypointCount - 1; i2++) {
                 this.waypoints[i2] = this.waypoints[i2 + 1];
             }

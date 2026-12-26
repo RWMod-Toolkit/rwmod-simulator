@@ -12,6 +12,7 @@ public final class SimulatorStartup {
     private static final JsonObject timings = new JsonObject();
     private static long last;
     private static Path permit;
+    private static ProcessHandle coordinator;
 
     private SimulatorStartup() {}
 
@@ -29,17 +30,17 @@ public final class SimulatorStartup {
         last = now;
     }
 
-    static void prewarm(Path directory, String sessionId) {
+    static void prewarm(Path directory, String sessionId, long pid) {
         if (sessionId == null || !sessionId.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("预热需要独立会话 ID");
+        coordinator = ProcessHandle.of(pid).orElseThrow(() -> new IllegalStateException("预热控制进程已退出"));
         permit = directory.resolve(sessionId + ".go");
     }
 
     // 只在未创建地图时等待一次。父进程异常退出后也有界退出，不复用已运行的世界。
     static void awaitStart() {
         if (permit == null) return;
-        long start = System.nanoTime();
         while (!Files.isRegularFile(permit, LinkOption.NOFOLLOW_LINKS)) {
-            if (System.nanoTime() - start >= TimeUnit.MINUTES.toNanos(5))
+            if (!coordinator.isAlive())
                 throw new IllegalStateException("预热进程没有收到开局许可");
             try { Thread.sleep(15); }
             catch (InterruptedException error) {

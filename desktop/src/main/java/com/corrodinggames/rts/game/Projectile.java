@@ -661,7 +661,7 @@ public class Projectile extends PositionedObject {
     @Override // com.corrodinggames.rts.gameFramework.GameObject
     /* JADX INFO: renamed from: a */
     public void update(float f2) {
-        try (var projectile = SimulatorLogicTrace.projectile(this)) {
+        try (var projectile = SimulatorLogicTrace.related(this)) {
             updateProjectile(f2);
         }
     }
@@ -1062,7 +1062,7 @@ public class Projectile extends PositionedObject {
                     customUnitSpawnList = customUnitSpawnListA;
                 }
                 if (customUnitSpawnList != null) {
-                    customUnitSpawnList.a(this.aV, this.aW, this.aX, this.aT, this.l);
+                    customUnitSpawnList.emit(this.aV, this.aW, this.aX, this.aT, this.l, this, 0, (short) 0);
                 }
                 if (projectileTemplate.spawnProjectilesOnExplode != null) {
                     projectileTemplate.spawnProjectilesOnExplode.a(this.posX, this.posY, this.posZ, this.az, this.j, null, false, this.aD + 1, this, this.l);
@@ -1158,12 +1158,12 @@ public class Projectile extends PositionedObject {
                             if (this.aR && !this.D) {
                                 gameEngine.soundEngine.playSoundAt(SoundEngine.missileHitSound, 0.5f,
                                         1.0f + Utility.randomFloatInRange(-0.06f, 0.06f), this.aV, this.aW,
-                                        SimulatorAudio.begin(this.j, null, null, "hitSound", "world"));
+                                        SimulatorAudio.world(this, baseUnit, null, null, "hitSound"));
                             }
                         }
                         if (this.D && projectileTemplate.explodeEffect == null) {
                             gameEngine.soundEngine.playSoundAt(SoundEngine.nukeExplodeSound, 1.6f, 0.7f, this.aV, this.aW,
-                                    SimulatorAudio.begin(this.j, null, null, "nukeExplodeSound", "world"));
+                                    SimulatorAudio.world(this, baseUnit, null, null, "nukeExplodeSound"));
                             gameEngine.effectManager.setOverrideEffectQuality(EffectQuality.critical);
                             Effect effectCreateLightEffect = gameEngine.effectManager.createLightEffect(this.aV, this.aW, this.posZ, Color.a(255, 255, 255, 255));
                             if (effectCreateLightEffect != null) {

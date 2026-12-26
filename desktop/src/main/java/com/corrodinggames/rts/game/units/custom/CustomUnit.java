@@ -838,11 +838,11 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         }
         if (this.buildProgress < 1.0f) {
             if (this.unitConfig.effectOnDeathIfUnbuilt != null && this.unitConfig.effectOnDeathIfUnbuilt.b()) {
-                this.unitConfig.effectOnDeathIfUnbuilt.a(this.posX, this.posY, this.posZ, this.rotationSpeed, null);
+                this.unitConfig.effectOnDeathIfUnbuilt.emit(this.posX, this.posY, this.posZ, this.rotationSpeed, null, this, 0, (short) 0);
                 return false;
             }
             if (this.unitConfig.effectOnDeath != null && this.unitConfig.effectOnDeath.b()) {
-                this.unitConfig.effectOnDeath.a(this.posX, this.posY, this.posZ, this.rotationSpeed, null);
+                this.unitConfig.effectOnDeath.emit(this.posX, this.posY, this.posZ, this.rotationSpeed, null, this, 0, (short) 0);
                 return false;
             }
             a(UnitSize.verysmall);
@@ -852,7 +852,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             S(0);
         }
         if (this.unitConfig.effectOnDeath != null && this.unitConfig.effectOnDeath.b()) {
-            this.unitConfig.effectOnDeath.a(this.posX, this.posY, this.posZ, this.rotationSpeed, null);
+            this.unitConfig.effectOnDeath.emit(this.posX, this.posY, this.posZ, this.rotationSpeed, null, this, 0, (short) 0);
         }
         if (this.unitConfig.fireTurretAtSelfOnDeathIndex != -1) {
             a((BaseUnit) null, this.posX, this.posY, this.unitConfig.fireTurretAtSelfOnDeathIndex, (CustomProjectileTemplate) null, 0);
@@ -1593,7 +1593,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             projectileA.L = shadowTexture.y;
         }
         SimulatorLogicTrace.projectileStage("logic.projectile.fired", projectileA, baseUnit);
-        try (var firing = SimulatorLogicTrace.projectile(projectileA)) {
+        try (var firing = SimulatorLogicTrace.related(projectileA)) {
             if (turretConfig.shootLightColor != null) {
                 gameEngine.effectManager.createLightEffect(vector3DD.a, vector3DD.b, this.posZ + vector3DD.c, turretConfig.shootLightColor.intValue());
             }
@@ -1725,7 +1725,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
                 }
                 if (this.frameAnimationDelay > 0.5d) {
                     if (customUnitConfig.effectOnDeathGroundCollision != null && customUnitConfig.effectOnDeathGroundCollision.a()) {
-                        customUnitConfig.effectOnDeathGroundCollision.a(this.posX, this.posY, this.posZ, this.rotationSpeed, null);
+                        customUnitConfig.effectOnDeathGroundCollision.emit(this.posX, this.posY, this.posZ, this.rotationSpeed, null, this, 0, (short) 0);
                     }
                     if (isOverLiquid()) {
                         if (customUnitConfig.explodeOnDeathGroundCollision) {
@@ -4283,12 +4283,6 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
 
     @Override // com.corrodinggames.rts.game.units.buildings.FactoryQueueInterface
     public void a(com.corrodinggames.rts.game.units.buildings.Projectile projectile) {
-        try (var queued = SimulatorLogicTrace.queued(this, projectile, true)) {
-            completeQueuedItem(projectile);
-        }
-    }
-
-    private void completeQueuedItem(com.corrodinggames.rts.game.units.buildings.Projectile projectile) {
         float fFloatValue;
         AbstractUnitAction abstractUnitActionValidateActionId = validateActionId(projectile.j);
         if (abstractUnitActionValidateActionId != null && a(abstractUnitActionValidateActionId, projectile.h, projectile.i, 0, 0)) {
@@ -4539,7 +4533,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
                     this.unitConfig.repairEffect.a(pointFE.x, pointFE.y, this.posZ, unitMovementData.targetX, this);
                 }
                 if (this.unitConfig.repairEffectAtTarget != null) {
-                    this.unitConfig.repairEffectAtTarget.a(baseUnit.posX, baseUnit.posY, baseUnit.posZ, baseUnit.rotationSpeed, baseUnit);
+                    this.unitConfig.repairEffectAtTarget.emit(baseUnit.posX, baseUnit.posY, baseUnit.posZ, baseUnit.rotationSpeed, baseUnit, this, 0, (short) 0);
                     return;
                 }
                 return;
@@ -4564,7 +4558,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
                     this.unitConfig.reclaimEffect.a(pointFE.x, pointFE.y, this.posZ, unitMovementData.targetX, this);
                 }
                 if (this.unitConfig.reclaimEffectAtTarget != null) {
-                    this.unitConfig.reclaimEffectAtTarget.a(baseUnit.posX, baseUnit.posY, baseUnit.posZ, baseUnit.rotationSpeed, baseUnit);
+                    this.unitConfig.reclaimEffectAtTarget.emit(baseUnit.posX, baseUnit.posY, baseUnit.posZ, baseUnit.rotationSpeed, baseUnit, this, 0, (short) 0);
                     return;
                 }
                 return;

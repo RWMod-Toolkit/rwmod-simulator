@@ -149,6 +149,7 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
 
     @Override
     public JsonElement handle(String type, JsonElement payload) throws SimulatorException {
+        Command command = new Command(type, payload);
         if ("events".equals(type) && payload.isJsonObject() && payload.getAsJsonObject().has("eventStatus")) {
             JsonObject request = payload.getAsJsonObject();
             JsonObject options = SimulatorProtocol.requireObject(request.get("eventStatus"), "eventStatus");
@@ -156,7 +157,7 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
             long waitMs = SimulatorProtocol.requireInteger(options, "waitMs", 0, 100);
             long cursor = SimulatorProtocol.optionalInteger(request, "cursor", 0, 0, Long.MAX_VALUE);
             try {
-                this.events.awaitEvents(cursor, target, waitMs);
+                command.subscription = this.events.awaitEvents(request, cursor, target, waitMs);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new SimulatorException("request_interrupted", "等待事件时被中断", e);
@@ -165,7 +166,6 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
         if (!this.running) {
             throw new SimulatorException("session_stopped", "仿真会话已停止");
         }
-        Command command = new Command(type, payload);
         this.commands.offer(command);
         try {
             return command.result.get(30, TimeUnit.SECONDS);
@@ -222,7 +222,7 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
                     result = this.lastState.value();
                     break;
                 case "events":
-                    result = this.events.query(command.payload);
+                    result = this.events.query(command.payload, command.subscription);
                     if (command.payload.getAsJsonObject().has("eventStatus")) {
                         JsonObject snapshot = new JsonObject();
                         snapshot.addProperty("tick", this.engine.tickNumber());
@@ -882,6 +882,7 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
     private static final class Command {
         private final String type;
         private final JsonElement payload;
+        private SimulatorEventStream.Subscription subscription;
         private final CompletableFuture<JsonElement> result = new CompletableFuture<>();
 
         private Command(String type, JsonElement payload) {

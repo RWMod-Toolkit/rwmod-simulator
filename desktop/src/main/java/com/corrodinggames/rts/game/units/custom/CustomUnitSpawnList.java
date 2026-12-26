@@ -58,13 +58,14 @@ public class CustomUnitSpawnList {
     }
 
     public Effect a(float f, float f2, float f3, float f4, GameObject gameObject) {
-        return a(f, f2, f3, f4, gameObject, 0, (short) 0);
+        return emit(f, f2, f3, f4, gameObject, gameObject, 0, (short) 0);
     }
 
-    public Effect a(float f, float f2, float f3, float f4, GameObject gameObject, int i, short s) {
+    // 特效的挂靠目标决定画面位置，音效来源则沿发射者传递。
+    public Effect emit(float f, float f2, float f3, float f4, GameObject gameObject, GameObject emitter, int i, short s) {
         Effect effect = null;
         for (EffectTemplate effectTemplate : this.spawnItems) {
-            Effect effectA = effectTemplate.a(f, f2, f3, f4, gameObject, i, s);
+            Effect effectA = effectTemplate.a(f, f2, f3, f4, gameObject, emitter, customUnitConfig, i, s);
             if (effectA != null && effect == null) {
                 effect = effectA;
             }

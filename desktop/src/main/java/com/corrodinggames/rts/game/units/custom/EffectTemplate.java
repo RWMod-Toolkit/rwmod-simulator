@@ -12,6 +12,8 @@ import com.corrodinggames.rts.gameFramework.effects.*;
 import com.corrodinggames.rts.gameFramework.graphics.Texture;
 import com.corrodinggames.rts.gameFramework.utility.GameViewUtils;
 import com.corrodinggames.rts.gameFramework.utility.IniFile;
+import com.corrodinggames.rts.simulator.SimulatorAudio;
+import com.corrodinggames.rts.simulator.SimulatorLogicTrace;
 
 import java.util.ArrayList;
 
@@ -123,13 +125,14 @@ public class EffectTemplate {
         this.name = str;
     }
 
-    public Effect a(float f, float f2, float f3, float f4, GameObject gameObject, int i, short s) {
+    public Effect a(float f, float f2, float f3, float f4, GameObject gameObject,
+                    GameObject emitter, CustomUnitConfig owner, int i, short s) {
         BaseUnit baseUnit;
         Effect effectCreateSmallExplosion;
         GameEngine gameEngine = GameEngine.getInstance();
         if (this.spawnChance < 1.0f && Utility.randomFloatInRange(0.0f, 1.0f) > this.spawnChance) {
             if (i < 5 && this.ifSpawnFailsEmitEffects != null) {
-                this.ifSpawnFailsEmitEffects.a(f, f2, f3, f4, gameObject, i + 1, s);
+                this.ifSpawnFailsEmitEffects.emit(f, f2, f3, f4, gameObject, emitter, i + 1, s);
                 return null;
             }
             return null;
@@ -211,6 +214,8 @@ public class EffectTemplate {
             return null;
         }
         effectCreateEffectInternal.a = this;
+        if ((trailEffect != null && trailEffect.a()) || (alsoEmitEffectsOnDeath != null && alsoEmitEffectsOnDeath.a()))
+            effectCreateEffectInternal.audioEmitter = emitter;
         effectCreateEffectInternal.A = (short) (s + 1);
         if (z2 && !this.showInFog) {
             effectCreateEffectInternal.e = false;
@@ -320,14 +325,14 @@ public class EffectTemplate {
         if (gameObject != null && this.attachedToUnit) {
             EffectManager.attachEffectToGameObject(effectCreateEffectInternal, gameObject);
         }
-        if (this.alsoPlaySound != null && !this.alsoPlaySound.soundList.isEmpty()) {
-            try (var effect = com.corrodinggames.rts.simulator.SimulatorLogicTrace.resume(effectCreateEffectInternal)) {
-                this.alsoPlaySound.play(f, f2, 1.0f, false, com.corrodinggames.rts.simulator.SimulatorAudio.begin(
-                        gameObject instanceof BaseUnit unit ? unit : null, null, "effect_" + this.name, "alsoPlaySound", "world"));
+        try (var effect = SimulatorLogicTrace.related(effectCreateEffectInternal)) {
+            if (this.alsoPlaySound != null && !this.alsoPlaySound.soundList.isEmpty()) {
+                this.alsoPlaySound.play(f, f2, 1.0f, false, SimulatorAudio.world(
+                        emitter, gameObject, owner, "effect_" + this.name, "alsoPlaySound"));
             }
-        }
-        if (i < 5 && this.alsoEmitEffects != null) {
-            this.alsoEmitEffects.a(f, f2, f3, fA, gameObject, i + 1, (short) 0);
+            if (i < 5 && this.alsoEmitEffects != null) {
+                this.alsoEmitEffects.emit(f, f2, f3, fA, gameObject, emitter, i + 1, (short) 0);
+            }
         }
         return effectCreateEffectInternal;
     }

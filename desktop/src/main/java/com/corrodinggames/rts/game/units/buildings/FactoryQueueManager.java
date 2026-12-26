@@ -1,6 +1,7 @@
 package com.corrodinggames.rts.game.units.buildings;
 
 import android.graphics.PointF;
+import com.corrodinggames.rts.simulator.SimulatorLogicTrace;
 import com.corrodinggames.rts.game.PlayerTeam;
 import com.corrodinggames.rts.game.units.BaseUnit;
 import com.corrodinggames.rts.game.units.OrderableUnit;
@@ -181,7 +182,7 @@ public class FactoryQueueManager {
                 this.c.add(projectile);
             }
             PlayerTeam.c(this.a);
-            com.corrodinggames.rts.simulator.SimulatorLogicTrace.queued(this.a, projectile, false);
+            SimulatorLogicTrace.queued(this.a, projectile, "added");
         } else {
             this.d.add(projectile);
         }
@@ -265,7 +266,7 @@ public class FactoryQueueManager {
                 if (d2 > 0.0d && this.a.team.resourceShortageTracker.a(projectile.d)) {
                     z2 = true;
                 }
-                if (!z2 && (d2 <= 0.0d || projectile.d.c(this.a, d2))) {
+                if (!z2 && (d2 <= 0.0d || payProgress(projectile, d2))) {
                     projectile.n += d2;
                 } else {
                     if (!z2) {
@@ -298,7 +299,9 @@ public class FactoryQueueManager {
                     }
                 }
                 PlayerTeam.c(this.a);
-                ((FactoryQueueInterface) this.a).a(projectile);
+                try (var queued = SimulatorLogicTrace.queued(this.a, projectile, "completed")) {
+                    ((FactoryQueueInterface) this.a).a(projectile);
+                }
                 return;
             }
             return;
@@ -322,8 +325,7 @@ public class FactoryQueueManager {
         while (it.hasNext()) {
             Projectile projectile = (Projectile) it.next();
             if (this.a.validateActionId(projectile.j) == null) {
-                b(projectile);
-                c(projectile);
+                cancel(projectile, true, "invalidated");
                 it.remove();
             }
         }
@@ -333,11 +335,21 @@ public class FactoryQueueManager {
         Iterator it = this.c.iterator();
         while (it.hasNext()) {
             Projectile projectile = (Projectile) it.next();
-            if (z) {
-                b(projectile);
-            }
-            c(projectile);
+            cancel(projectile, z, "cleared");
             it.remove();
+        }
+    }
+
+    private boolean payProgress(Projectile projectile, double amount) {
+        try (var queued = SimulatorLogicTrace.related(projectile)) {
+            return projectile.d.c(this.a, amount);
+        }
+    }
+
+    private void cancel(Projectile projectile, boolean refund, String stage) {
+        try (var queued = SimulatorLogicTrace.queued(this.a, projectile, stage)) {
+            if (refund) b(projectile);
+            c(projectile);
         }
     }
 
@@ -442,8 +454,7 @@ public class FactoryQueueManager {
             }
             Projectile projectileB = b(popupQueueAction, false);
             if (projectileB != null) {
-                b(projectileB);
-                c(projectileB);
+                cancel(projectileB, true, "cancelled");
                 return projectileB;
             }
             return null;

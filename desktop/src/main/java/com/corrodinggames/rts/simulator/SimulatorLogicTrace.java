@@ -138,27 +138,27 @@ public final class SimulatorLogicTrace {
         return new Scope(cause, null, null, null, null);
     }
 
-    public static Scope queued(BaseUnit actor, com.corrodinggames.rts.game.units.buildings.Projectile item, boolean finished) {
+    public static Scope queued(BaseUnit actor, com.corrodinggames.rts.game.units.buildings.Projectile item, String stage) {
         var trace = SimulatorHooks.logicTrace();
         if (trace == null || !trace.activeAt(GameEngine.getInstance().currentTick)) return null;
         JsonObject data = new JsonObject();
         data.addProperty("actionId", item.j.getId());
-        if (finished) {
-            Cause parent = trace.delayed.remove(item);
+        if (!stage.equals("added")) {
+            Cause parent = stage.equals("completed") && item.a > 0 ? trace.delayed.get(item) : trace.delayed.remove(item);
             if (parent == null) return null;
             data.addProperty("queueLifecycleId", parent.id());
             JsonObject source = new JsonObject();
             source.addProperty("kind", "engine");
-            return trace.enter(trace.emit("logic.queue.completed", actor, item.i, source, data, parent));
+            return trace.enter(trace.emit("logic.queue." + stage, actor, item.i, source, data, parent));
         }
         Cause cause = trace.point("logic.queue.added", actor, item.i, data);
         if (cause != null) trace.delayed.put(item, cause);
         return null;
     }
 
-    public static Scope projectile(Projectile projectile) {
+    public static Scope related(Object item) {
         var trace = SimulatorHooks.logicTrace();
-        return trace == null ? null : trace.enter(trace.delayed.get(projectile));
+        return trace == null ? null : trace.enter(trace.delayed.get(item));
     }
 
     public static void projectileStage(String type, Projectile projectile, BaseUnit target) {
@@ -214,7 +214,7 @@ public final class SimulatorLogicTrace {
 
     public static void waypoint(OrderableUnit unit, UnitCommand command, String operation) {
         var trace = SimulatorHooks.logicTrace();
-        if (trace == null || command == null) return;
+        if (trace == null || command == null || operation.equals("append") && unit.getLastWaypoint() != command) return;
         JsonObject data = new JsonObject();
         data.addProperty("operation", operation);
         data.addProperty("type", command.getCommandType().name());
@@ -335,7 +335,13 @@ public final class SimulatorLogicTrace {
         if (unit.r() != null) payload.addProperty("unitType", unit.r().getUnitTypeDescriptionShort());
         if (action != null) payload.addProperty("actionId", action.getActionIdString());
         // 只标出叶单位，继承后的属性实际来源由工具包结合有效配置定位。
-        if (unit.r() instanceof CustomUnitConfig config && config.modInfo != null &&
+        if (unit.r() instanceof CustomUnitConfig config) unitSource(payload, config);
+        return payload;
+    }
+
+    static void unitSource(JsonObject payload, CustomUnitConfig config) {
+        payload.remove("unitPath");
+        if (config != null && config.modInfo != null &&
                 config.modInfo.sourceFolder != null && config.configPath != null) {
             String root = config.modInfo.sourceFolder.replace('\\', '/').replaceFirst("/+$", "") + "/";
             String path = config.configPath.replace('\\', '/');
@@ -345,7 +351,6 @@ public final class SimulatorLogicTrace {
                     payload.addProperty("unitPath", relative);
             }
         }
-        return payload;
     }
 
     // 只归因于当前菜单查询或队列请求，避免把 UI 刷新或其他单位的检查误记成行动触发。
