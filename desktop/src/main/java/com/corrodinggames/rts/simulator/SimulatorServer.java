@@ -84,10 +84,12 @@ public final class SimulatorServer implements AutoCloseable {
                 return;
             }
             String handshakeId = requestId(handshake);
-            boolean stepStatus;
+            boolean stepStatus, liveStatus;
             try {
                 validateRequest(handshake);
-                stepStatus = validateHandshake(handshake);
+                JsonObject features = validateHandshake(handshake);
+                stepStatus = feature(features, "stepStatus");
+                liveStatus = feature(features, "liveStatus");
                 SimulatorProtocol.writeObject(socket.getOutputStream(), SimulatorProtocol.success(handshakeId, handshakeResult()));
             } catch (SimulatorException e) {
                 SimulatorProtocol.writeObject(socket.getOutputStream(), SimulatorProtocol.error(handshakeId, e));
@@ -119,11 +121,13 @@ public final class SimulatorServer implements AutoCloseable {
                     if (stopping) this.stopReplies.register();
                     JsonElement result = this.handler.handle(type, payload);
                     // 旧客户端严格校验状态字段，扩展观测按连接协商。
-                    if (!stepStatus && ("status".equals(type) || "ping".equals(type) || "control".equals(type) || "guarded_control".equals(type))) {
-                        result.getAsJsonObject().remove("stepRemaining");
-                        result.getAsJsonObject().remove("renderedTick");
-                        result.getAsJsonObject().remove("liveGuards");
-                    } else if (!stepStatus && "gui".equals(type) && result.getAsJsonObject().has("frame")) {
+                    if ("status".equals(type) || "ping".equals(type) || "control".equals(type) || "guarded_control".equals(type)) {
+                        if (!stepStatus) {
+                            result.getAsJsonObject().remove("stepRemaining");
+                            result.getAsJsonObject().remove("renderedTick");
+                        }
+                        if (!liveStatus) result.getAsJsonObject().remove("liveGuards");
+                    } else if (!liveStatus && "gui".equals(type) && result.getAsJsonObject().has("frame")) {
                         result.getAsJsonObject().getAsJsonObject("frame").remove("camera");
                     }
                     SimulatorProtocol.writeObject(socket.getOutputStream(), SimulatorProtocol.success(id, result));
@@ -159,7 +163,7 @@ public final class SimulatorServer implements AutoCloseable {
         }
     }
 
-    private boolean validateHandshake(JsonObject request) throws SimulatorException {
+    private JsonObject validateHandshake(JsonObject request) throws SimulatorException {
         if (!"handshake".equals(request.get("type").getAsString())) {
             throw new SimulatorException("handshake_required", "连接第一帧必须是 handshake");
         }
@@ -183,12 +187,16 @@ public final class SimulatorServer implements AutoCloseable {
         if (!SimulatorProtocol.GAME_VERSION.equals(SimulatorProtocol.requireString(payload, "gameVersion", 16))) {
             throw new SimulatorException("game_version_mismatch", "游戏版本不匹配");
         }
-        JsonElement stepStatus = payload.get("stepStatus");
-        if (stepStatus == null) return false;
-        if (!stepStatus.isJsonPrimitive() || !stepStatus.getAsJsonPrimitive().isBoolean()) {
-            throw new SimulatorException("invalid_payload", "stepStatus 必须是布尔值");
+        return payload;
+    }
+
+    private static boolean feature(JsonObject payload, String name) throws SimulatorException {
+        JsonElement value = payload.get(name);
+        if (value == null) return false;
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) {
+            throw new SimulatorException("invalid_payload", name + " 必须是布尔值");
         }
-        return stepStatus.getAsBoolean();
+        return value.getAsBoolean();
     }
 
     private JsonObject handshakeResult() {

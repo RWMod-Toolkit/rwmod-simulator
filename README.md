@@ -176,7 +176,7 @@ node .\rwmod.mjs sim gui `
 
 使用同版本源码工具包时，`sim gui --start-paused` 在会话登记前暂停游戏逻辑，窗口继续绘制。无头和有头会话都可用 `sim control step 60` 提交固定步长的推进。回执的 `acceptedTick` 是接受时刻，`targetTick` 包含尚未完成的步数，`completed: false` 表示这次请求刚被接受。
 
-直接使用协议时，在握手 payload 中传入 `"stepStatus": true`，即可在该连接的状态回执中读取 `stepRemaining`、`liveGuards` 和 GUI 的 `renderedTick`。截图的 `frame.camera` 提供世界坐标下的镜头中心 `x`、`y` 和实际 `zoom`。若 `liveGuards` 缺失，请先检查握手和引擎版本。
+直接使用协议时，在握手 payload 中传入 `"stepStatus": true, "liveStatus": true`，即可在该连接的状态回执中读取 `stepRemaining`、`liveGuards` 和 GUI 的 `renderedTick`。截图的 `frame.camera` 提供世界坐标下的镜头中心 `x`、`y` 和实际 `zoom`。若 `liveGuards` 缺失，请先检查握手和引擎版本。
 
 在同一会话、同一 `epoch` 的 `status` 中检查 `tick` 和剩余步数 `stepRemaining`。到达目标后保持暂停，游戏时间以 `gameTimeMillis` 为准。等待超时可继续查同一目标，重复提交会追加步数。`resume` 会取消剩余步数并恢复运行。GUI 步进期间请等到完成后再切换快进档位。
 
