@@ -119,9 +119,12 @@ public final class SimulatorServer implements AutoCloseable {
                     if (stopping) this.stopReplies.register();
                     JsonElement result = this.handler.handle(type, payload);
                     // 旧客户端严格校验状态字段，扩展观测按连接协商。
-                    if (!stepStatus && ("status".equals(type) || "ping".equals(type) || "control".equals(type))) {
+                    if (!stepStatus && ("status".equals(type) || "ping".equals(type) || "control".equals(type) || "guarded_control".equals(type))) {
                         result.getAsJsonObject().remove("stepRemaining");
                         result.getAsJsonObject().remove("renderedTick");
+                        result.getAsJsonObject().remove("liveGuards");
+                    } else if (!stepStatus && "gui".equals(type) && result.getAsJsonObject().has("frame")) {
+                        result.getAsJsonObject().getAsJsonObject("frame").remove("camera");
                     }
                     SimulatorProtocol.writeObject(socket.getOutputStream(), SimulatorProtocol.success(id, result));
                 } catch (SimulatorException e3) {

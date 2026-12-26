@@ -176,11 +176,23 @@ node .\rwmod.mjs sim gui `
 
 使用同版本源码工具包时，`sim gui --start-paused` 在会话登记前暂停游戏逻辑，窗口继续绘制。无头和有头会话都可用 `sim control step 60` 提交固定步长的推进。回执的 `acceptedTick` 是接受时刻，`targetTick` 包含尚未完成的步数，`completed: false` 表示这次请求刚被接受。
 
-直接使用协议时，在握手 payload 中传入 `"stepStatus": true`，即可在该连接的状态回执中读取 `stepRemaining` 和 GUI 的 `renderedTick`。若 `stepRemaining` 缺失，请检查握手或引擎版本。
+直接使用协议时，在握手 payload 中传入 `"stepStatus": true`，即可在该连接的状态回执中读取 `stepRemaining`、`liveGuards` 和 GUI 的 `renderedTick`。截图的 `frame.camera` 提供世界坐标下的镜头中心 `x`、`y` 和实际 `zoom`。若 `liveGuards` 缺失，请先检查握手和引擎版本。
 
 在同一会话、同一 `epoch` 的 `status` 中检查 `tick` 和剩余步数 `stepRemaining`。到达目标后保持暂停，游戏时间以 `gameTimeMillis` 为准。等待超时可继续查同一目标，重复提交会追加步数。`resume` 会取消剩余步数并恢复运行。GUI 步进期间请等到完成后再切换快进档位。
 
 GUI 的 `renderedTick` 记录最近一次完成游戏画面绘制的逻辑 Tick，首帧完成前省略。多步推进可以合并绘制，若要观察每一步，请逐步提交并核对截图的 `frame.tick`。截图还记录渲染帧号、暂停状态和选中单位 ID。帧号只在当前进程内比较。已发布的模拟器 v0.6.5 与工具包 v0.7.5 只支持无头步进。
+
+### 核对同一时刻的操作与结果
+
+当 `liveGuards` 为真时，以下请求在游戏线程内完成。若条件已变化，重新查询当前状态和对象后再决定下一步。
+
+| 请求 | 参数和行为 |
+| --- | --- |
+| `guarded_control` | `action=step`、`count`、`expectedEpoch` 和 `expectedTick`。仅在同一时刻、已暂停且没有在途步进时才接受。 |
+| `guarded_mutate` | `kind=queueAction`，传入 `unitId`、`actionId`、`operation` 及 `expectedEpoch`。可核对 `expectedType`、`expectedTeamId`、`expectedTags`、`hostId` 与 `slot`、`expectedActionSection`。指定 `expectedTick` 时还要求暂停且没有在途步进。 |
+| `inspect` | 传入 `unitId`、`resources` 和 `memory` 名称列表，每类最多 128 项。返回 `unit`、`runtime` 和 `fields`，时间以 `runtime.epoch` 和 `runtime.tick` 为准。缺失或不支持的字段附 `unavailable`。读取资源和 Memory 不再额外写入状态变化事件。 |
+
+正常入队和位置行动会区分重复排队 `action_already_queued`、未激活 `action_inactive`、冷却中 `action_cooldown` 和资源不足 `insufficient_resources`。没有明确阻断条件时返回 `action_rejected`。旧字段 `actionCooldowns[].remainingTicks` 取自引擎的游戏毫秒差值，勿按逻辑 Tick 换算。
 
 ### Agent 后台窗口控制
 

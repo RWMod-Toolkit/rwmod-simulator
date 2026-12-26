@@ -268,7 +268,19 @@ public final class SimulatorMain {
                 resource.addProperty("resourceName", "credits");
                 resource.addProperty("operation", "read");
                 requireValue(runtime.handle("mutate", resource), "value", 50.0d);
-                stepCount++;
+                JsonObject inspect = new JsonObject();
+                inspect.addProperty("unitId", buildingId);
+                JsonArray resources = new JsonArray();
+                resources.add("credits");
+                resources.add("simulatorMissing");
+                inspect.add("resources", resources);
+                JsonObject snapshot = runtime.handle("inspect", inspect).getAsJsonObject();
+                requireValue(snapshot.getAsJsonArray("fields").get(0), "value", 50.0d);
+                if (snapshot.getAsJsonObject("runtime").get("tick").getAsInt() != engine.tickNumber()
+                        || !"resource_not_found".equals(snapshot.getAsJsonArray("fields").get(1)
+                        .getAsJsonObject().get("unavailable").getAsString())) {
+                    throw new IllegalStateException("inspect_self_check_failed");
+                }
 
                 JsonObject actionsPayload = new JsonObject();
                 actionsPayload.addProperty("unitId", buildingId);
@@ -316,7 +328,13 @@ public final class SimulatorMain {
                 resource.addProperty("value", 100_000.0d);
                 runtime.handle("mutate", resource);
                 stepCount++;
-                JsonObject queued = runtime.handle("mutate", queueAction).getAsJsonObject();
+                JsonObject guarded = queueAction.deepCopy();
+                guarded.addProperty("expectedEpoch", 0);
+                guarded.addProperty("expectedTick", engine.tickNumber());
+                guarded.addProperty("expectedTeamId", 0);
+                guarded.addProperty("expectedType", snapshot.getAsJsonObject("unit").get("unitType").getAsString());
+                if (productionAction.has("actionSection")) guarded.add("expectedActionSection", productionAction.get("actionSection"));
+                JsonObject queued = runtime.handle("guarded_mutate", guarded).getAsJsonObject();
                 if (!queued.get("accepted").getAsBoolean() || !queued.get("queued").getAsBoolean()
                         || queued.get("queueItemId").isJsonNull() || !queued.has("resourceChanges")
                         || queued.get("queueCountBefore").getAsInt() != 0
@@ -418,7 +436,9 @@ public final class SimulatorMain {
                     JsonObject step = new JsonObject();
                     step.addProperty("action", "step");
                     step.addProperty("count", 3);
-                    JsonObject status = runtime.handle("control", step).getAsJsonObject();
+                    step.addProperty("expectedEpoch", 0);
+                    step.addProperty("expectedTick", engine.tickNumber());
+                    JsonObject status = runtime.handle("guarded_control", step).getAsJsonObject();
                     int previousTime = status.get("gameTimeMillis").getAsInt();
                     if (status.get("acceptedTick").getAsInt() != targetTick - 3
                             || status.get("targetTick").getAsInt() != targetTick
@@ -478,7 +498,6 @@ public final class SimulatorMain {
                             .getAsJsonObject().get("value").getAsString())) {
                         throw new IllegalStateException("queued_unit_event_source_self_check_failed");
                     }
-                    stepCount++;
                     if (runtime.handle("mutate", complete).getAsJsonObject().get("completed").getAsBoolean()) {
                         throw new IllegalStateException("complete_action_replay_self_check_failed");
                     }

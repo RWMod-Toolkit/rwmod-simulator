@@ -27,6 +27,59 @@ final class SimulatorRuntimeQueries {
     private SimulatorRuntimeQueries() {
     }
 
+    static JsonObject inspect(JsonElement payload, int epoch, int tick) throws SimulatorException {
+        JsonObject object = SimulatorProtocol.requireObject(payload, "inspect payload");
+        JsonObject result = new JsonObject();
+        result.add("unit", SimulatorUnitQueries.unit(object));
+        result.add("runtime", unitRuntime(object, epoch, tick));
+        JsonArray fields = new JsonArray();
+        for (String kind : List.of("resource", "memory")) {
+            JsonElement names = object.get(kind.equals("memory") ? "memory" : "resources");
+            if (names == null) continue;
+            if (!names.isJsonArray() || names.getAsJsonArray().size() > 128) {
+                throw new SimulatorException("invalid_payload", "每类字段名最多 128 项");
+            }
+            JsonObject read = new JsonObject();
+            read.addProperty("kind", kind);
+            read.add("unitId", object.get("unitId"));
+            read.addProperty("operation", "read");
+            for (JsonElement name : names.getAsJsonArray()) {
+                read.add(kind + "Name", name);
+                try {
+                    fields.add(SimulatorMutations.apply(read));
+                } catch (SimulatorException error) {
+                    switch (error.code()) {
+                        case "resource_not_found", "memory_not_found", "unsupported_memory_type", "custom_unit_required" -> {
+                            JsonObject missing = new JsonObject();
+                            missing.addProperty("kind", kind);
+                            missing.add("name", name);
+                            missing.addProperty("unavailable", error.code());
+                            fields.add(missing);
+                        }
+                        default -> throw error;
+                    }
+                }
+            }
+        }
+        result.add("fields", fields);
+        return result;
+    }
+
+    static JsonArray attachmentSlots(BaseUnit unit) {
+        JsonArray slots = new JsonArray();
+        if (unit instanceof CustomUnit custom) {
+            for (Object raw : custom.unitConfig.energyCanTransferToOtherUnits) {
+                AttachmentSlotDefinition slot = (AttachmentSlotDefinition) raw;
+                JsonObject item = new JsonObject();
+                item.addProperty("slot", slot.a());
+                item.addProperty("name", slot.b());
+                addUnitId(item, "unitId", AttachmentManagerHook.a(custom, slot));
+                slots.add(item);
+            }
+        }
+        return slots;
+    }
+
     static JsonObject unitRuntime(JsonElement payload, int epoch, int tick) throws SimulatorException {
         JsonObject object = SimulatorProtocol.requireObject(payload, "unit_runtime payload");
         BaseUnit unit = findUnit(SimulatorProtocol.requireString(object, "unitId", 20));
@@ -43,21 +96,11 @@ final class SimulatorRuntimeQueries {
         addUnitId(result, "attackTargetUnitId", orderable == null ? null : orderable.attackTarget);
         addUnitId(result, "lastDamagedByUnitId", orderable == null ? null : orderable.lastDamagedBy);
 
-        JsonArray attachmentSlots = new JsonArray();
         JsonArray transportUnitIds = new JsonArray();
-        if (unit instanceof CustomUnit) {
-            CustomUnit custom = (CustomUnit) unit;
-            for (Object raw : custom.unitConfig.energyCanTransferToOtherUnits) {
-                AttachmentSlotDefinition slot = (AttachmentSlotDefinition) raw;
-                JsonObject item = new JsonObject();
-                item.addProperty("slot", slot.a());
-                item.addProperty("name", slot.b());
-                addUnitId(item, "unitId", AttachmentManagerHook.a(custom, slot));
-                attachmentSlots.add(item);
-            }
+        if (unit instanceof CustomUnit custom) {
             for (BaseUnit transported : custom.transportedUnits) transportUnitIds.add(unitId(transported));
         }
-        result.add("attachmentSlots", attachmentSlots);
+        result.add("attachmentSlots", attachmentSlots(unit));
         result.add("transportUnitIds", transportUnitIds);
 
         JsonArray waypoints = new JsonArray();

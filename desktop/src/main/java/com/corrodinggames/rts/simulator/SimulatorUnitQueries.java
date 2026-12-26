@@ -78,9 +78,8 @@ final class SimulatorUnitQueries {
                 UnitType target = action.getUnitType();
                 JsonObject item = new JsonObject();
                 item.addProperty("actionId", action.getActionIdString());
-                if (action instanceof CustomAction custom && custom.actionDef.displayName != null) {
-                    item.addProperty("actionSection", "action_" + custom.actionDef.displayName);
-                }
+                String section = actionSection(action);
+                if (section != null) item.addProperty("actionSection", section);
                 item.addProperty("recordId", SimulatorRecordIds.action(unit, action));
                 String title = action.getDisplayName(unit);
                 item.addProperty("name", title);
@@ -125,6 +124,41 @@ final class SimulatorUnitQueries {
             result.addProperty("truncated", visible - offset > limit);
         }
         return result;
+    }
+
+    static String actionSection(AbstractUnitAction action) {
+        return action instanceof CustomAction custom && custom.actionDef.displayName != null
+                ? "action_" + custom.actionDef.displayName : null;
+    }
+
+    static void requireTarget(JsonObject object) throws SimulatorException {
+        String unitId = SimulatorProtocol.requireString(object, "unitId", 20);
+        BaseUnit unit = findUnit(unitId);
+        Set<String> types = object.has("expectedType")
+                ? Set.of(normalize(SimulatorProtocol.requireString(object, "expectedType", 512))) : Set.of();
+        Set<Integer> teams = object.has("expectedTeamId")
+                ? Set.of((int) SimulatorProtocol.requireInteger(object, "expectedTeamId", -1, 99)) : Set.of();
+        Set<String> tags = stringSet(object, "expectedTags", 128);
+        if (object.has("expectedTags") && object.getAsJsonArray("expectedTags").size() > 128) {
+            throw new SimulatorException("invalid_payload", "expectedTags 最多 128 项");
+        }
+        if (!matches(unit, Set.of(), Set.of(), Set.of(), types, tags, teams, true, null, null)) {
+            throw new SimulatorException("target_changed", "单位已死亡或不再匹配筛选条件");
+        }
+        if (object.has("hostId") || object.has("slot")) {
+            BaseUnit host = findUnit(SimulatorProtocol.requireString(object, "hostId", 20));
+            String slot = SimulatorProtocol.requireString(object, "slot", 512);
+            int count = 0;
+            for (JsonElement raw : SimulatorRuntimeQueries.attachmentSlots(host)) {
+                JsonObject item = raw.getAsJsonObject();
+                if (!slot.equals(item.get("name").getAsString())) continue;
+                if (!new JsonPrimitive(unitId).equals(item.get("unitId"))) {
+                    throw new SimulatorException("scenario_slot_mismatch", "挂点已被清空或替换");
+                }
+                count++;
+            }
+            if (count != 1 || !isAlive(host)) throw new SimulatorException("scenario_slot_mismatch", "宿主或挂点已变化");
+        }
     }
 
     static JsonObject unit(JsonElement payload) throws SimulatorException {

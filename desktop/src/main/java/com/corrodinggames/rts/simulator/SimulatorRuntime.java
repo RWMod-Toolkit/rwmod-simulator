@@ -174,12 +174,13 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
         if (command.type == null) {
             return;
         }
+        boolean changesState = "spawn".equals(command.type) || "guarded_mutate".equals(command.type)
+                || ("mutate".equals(command.type) && !SimulatorMutations.readOnly(command.payload));
         boolean eventTransaction = "command".equals(command.type)
                 || "sync".equals(command.type)
                 || "reload_units".equals(command.type)
                 || "quick_reload".equals(command.type)
-                || "spawn".equals(command.type)
-                || "mutate".equals(command.type);
+                || changesState;
         boolean transactionStarted = false;
         try {
             if ("unsafe".equals(command.type)) {
@@ -225,6 +226,9 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
                 case "unit_runtime":
                     result = SimulatorRuntimeQueries.unitRuntime(command.payload, this.epoch, this.engine.tickNumber());
                     break;
+                case "inspect":
+                    result = SimulatorRuntimeQueries.inspect(command.payload, epoch, engine.tickNumber());
+                    break;
                 case "projectiles":
                     result = SimulatorRuntimeQueries.projectiles(command.payload, this.epoch, this.engine.tickNumber());
                     break;
@@ -242,6 +246,12 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
                     break;
                 case "mutate":
                     result = SimulatorMutations.applyHeadless(command.payload);
+                    break;
+                case "guarded_mutate":
+                    result = SimulatorMutations.guardedQueue(guard(command.payload, false, epoch, engine.tickNumber(), paused, stepBudget));
+                    break;
+                case "guarded_control":
+                    result = control(guard(command.payload, true, epoch, engine.tickNumber(), paused, stepBudget));
                     break;
                 case "control":
                     result = control(command.payload);
@@ -261,7 +271,7 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
                 default:
                     throw new SimulatorException("unsupported_request", "不支持的请求类型：" + command.type);
             }
-            if ("spawn".equals(command.type) || "mutate".equals(command.type)) {
+            if (changesState) {
                 SimulatorState.Snapshot nextState = SimulatorState.capture(this.engine.game());
                 this.events.recordStateEvent(this.engine.tickNumber(), nextState.deltaFrom(this.lastState));
                 this.lastState = nextState;
@@ -559,6 +569,27 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
         return status();
     }
 
+    // 校验和写入处于同一次游戏线程调度，旧会话、其他操作和未结束的步进不能复用暂停快照。
+    static JsonObject guard(JsonElement payload, boolean step, int epoch, int tick, boolean paused, int remaining)
+            throws SimulatorException {
+        JsonObject object = SimulatorProtocol.requireObject(payload, "guarded payload");
+        if (SimulatorProtocol.requireInteger(object, "expectedEpoch", 0, Integer.MAX_VALUE) != epoch) {
+            throw new SimulatorException("session_epoch_changed", "会话已重建，请重新定位单位");
+        }
+        if (step && (!"step".equals(SimulatorProtocol.requireString(object, "action", 32)) || !object.has("count"))) {
+            throw new SimulatorException("invalid_payload", "guarded_control 需传入 step 和 count");
+        }
+        if (step || object.has("expectedTick")) {
+            if (SimulatorProtocol.requireInteger(object, "expectedTick", 0, Integer.MAX_VALUE) != tick) {
+                throw new SimulatorException("session_changed", "当前 Tick 已变为 " + tick + "，请重新采样");
+            }
+            if (!paused || remaining != 0) {
+                throw new SimulatorException("session_not_idle", "请先暂停并等待在途步进完成");
+            }
+        }
+        return object;
+    }
+
     static int nextStepBudget(JsonObject object, int tick, int remaining) throws SimulatorException {
         int count = (int) SimulatorProtocol.optionalInteger(object, "count", 1, 1, 1_000_000);
         if (remaining > 1_000_000 - count) {
@@ -709,6 +740,7 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
         result.addProperty("tick", this.engine.tickNumber());
         result.addProperty("gameTimeMillis", this.engine.game().gameTimeMillis);
         result.addProperty("stepRemaining", this.stepBudget);
+        result.addProperty("liveGuards", true);
         result.addProperty("epoch", this.epoch);
         result.addProperty("seed", this.engine.seed());
         result.addProperty("unitCount", this.engine.unitCount());

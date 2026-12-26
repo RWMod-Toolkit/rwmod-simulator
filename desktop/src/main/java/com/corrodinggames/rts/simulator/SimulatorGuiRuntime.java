@@ -168,6 +168,11 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
             case "query" -> SimulatorRuntime.query(payload);
             case "command" -> this.commandScheduler.schedule(payload);
             case "control" -> control(payload);
+            case "guarded_control" -> control(SimulatorRuntime.guard(
+                    payload, true, epoch, engine.currentTick, engine.gameSpeed == 0.0f, stepBudget));
+            case "guarded_mutate" -> SimulatorMutations.guardedQueue(SimulatorRuntime.guard(
+                    payload, false, epoch, engine.currentTick, engine.gameSpeed == 0.0f, stepBudget));
+            case "inspect" -> SimulatorRuntimeQueries.inspect(payload, epoch, engine.currentTick);
             case "spawn" -> SimulatorRuntime.spawn(payload);
             case "unit" -> SimulatorUnitQueries.unit(payload);
             case "units" -> SimulatorUnitQueries.units(this.engine, payload);
@@ -196,6 +201,7 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
         result.addProperty("tick", this.engine.currentTick);
         result.addProperty("epoch", epoch);
         result.addProperty("stepRemaining", stepBudget);
+        result.addProperty("liveGuards", true);
         if (renderedTick >= 0) result.addProperty("renderedTick", renderedTick);
         result.addProperty("seed", this.engine.globalSeed);
         result.addProperty("unitCount", BaseUnit.getGlobalUnitList().size());

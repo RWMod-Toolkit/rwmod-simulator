@@ -195,6 +195,11 @@ public final class SimulatorGuiControls {
                 metadata.addProperty("number", frameNumber);
                 metadata.addProperty("tick", game.currentTick);
                 metadata.addProperty("paused", game.gameSpeed == 0.0f);
+                JsonObject camera = new JsonObject();
+                camera.addProperty("x", game.viewpointX + game.viewpointWidth / 2.0f);
+                camera.addProperty("y", game.viewpointY + game.visibleWorldHeight / 2.0f);
+                camera.addProperty("zoom", game.zoom);
+                metadata.add("camera", camera);
                 JsonArray selected = new JsonArray();
                 for (BaseUnit unit : BaseUnit.getGlobalUnitList()) {
                     if (unit.isSelected) selected.add(Long.toUnsignedString(unit.objectId));

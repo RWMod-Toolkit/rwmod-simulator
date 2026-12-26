@@ -216,10 +216,42 @@ public final class SimulatorLogicTrace {
         return scope;
     }
 
+    // 只收集本次扣费检查实际走过的判断，关闭事件追踪时也不能把其他拒绝误报为余额不足。
+    private static final ThreadLocal<PaymentCheck> payment = new ThreadLocal<>();
+    private static final class PaymentCheck {
+        final BaseUnit unit;
+        final AbstractUnitAction action;
+        String reason = "action_rejected";
+        PaymentCheck(BaseUnit unit, AbstractUnitAction action) { this.unit = unit; this.action = action; }
+    }
+
+    static String paymentRejection(BaseUnit unit, AbstractUnitAction action) {
+        PaymentCheck check = new PaymentCheck(unit, action);
+        payment.set(check);
+        try {
+            return action.canAfford(unit, true) ? null : check.reason;
+        } finally {
+            payment.remove();
+        }
+    }
+
     public static boolean gate(BaseUnit unit, AbstractUnitAction action, String key, boolean result, String failure) {
+        boolean blocked = key.startsWith("isLocked") ? result : !result;
+        if (blocked) {
+            PaymentCheck check = payment.get();
+            if (check != null && unit == check.unit && action == check.action) {
+                check.reason = switch (failure) {
+                    case "alreadyQueued" -> "action_already_queued";
+                    case "inactive" -> "action_inactive";
+                    case "cooldown" -> "action_cooldown";
+                    case "insufficientResources" -> "insufficient_resources";
+                    case "locked" -> "action_locked";
+                    default -> "action_rejected";
+                };
+            }
+        }
         SimulatorLogicTrace trace = SimulatorHooks.logicTrace();
         if (trace == null || unit != trace.checkingUnit || action != trace.checking || !(action instanceof CustomAction custom)) return result;
-        boolean blocked = key.startsWith("isLocked") ? result : !result;
         // 限制效果属于运行时状态，没有对应的 INI 键。锁条件为真才阻止行动。
         String property = key.equals("actionCooldown") ? null : key;
         Declaration d = declarations.get(custom.actionDef);

@@ -63,6 +63,22 @@ final class SimulatorMutations {
         };
     }
 
+    static boolean readOnly(JsonElement payload) {
+        if (payload == null || !payload.isJsonObject()) return false;
+        JsonObject object = payload.getAsJsonObject();
+        JsonElement kind = object.get("kind");
+        return kind != null && kind.isJsonPrimitive() && ("resource".equals(kind.getAsString()) || "memory".equals(kind.getAsString()))
+                && new com.google.gson.JsonPrimitive("read").equals(object.get("operation"));
+    }
+
+    static JsonObject guardedQueue(JsonObject object) throws SimulatorException {
+        if (!"queueAction".equals(SimulatorProtocol.requireString(object, "kind", 64))) {
+            throw new SimulatorException("invalid_payload", "guarded_mutate 只支持 queueAction");
+        }
+        SimulatorUnitQueries.requireTarget(object);
+        return queueAction(object);
+    }
+
     static JsonObject applyHeadless(JsonElement payload) throws SimulatorException {
         JsonObject object = SimulatorProtocol.requireObject(payload, "mutation payload");
         String kind = SimulatorProtocol.requireString(object, "kind", 64);
@@ -99,6 +115,10 @@ final class SimulatorMutations {
         }
         OrderableUnit unit = requireOrderableUnit(findUnit(unitId), "queueAction");
         AbstractUnitAction action = findActionById(unit, actionId);
+        if (object.has("expectedActionSection") && !SimulatorProtocol.requireString(object, "expectedActionSection", 512)
+                .equals(SimulatorUnitQueries.actionSection(action))) {
+            throw new SimulatorException("action_changed", "行动 ID 对应的节已变化，请重新查询");
+        }
         if (action == null) {
             return queueActionResult(
                     unit, actionId, operation, false, "action_not_found", null, 0, 0, Map.of());
@@ -146,9 +166,10 @@ final class SimulatorMutations {
                         unit, actionId, operation, false, "action_locked", existingQueueItemId,
                         beforeCount, beforeCount, Map.of());
             }
-            if (!action.canAfford(unit, true)) {
+            String rejection = SimulatorLogicTrace.paymentRejection(unit, action);
+            if (rejection != null) {
                 return queueActionResult(
-                        unit, actionId, operation, false, "insufficient_resources", existingQueueItemId,
+                        unit, actionId, operation, false, rejection, existingQueueItemId,
                         beforeCount, beforeCount, Map.of());
             }
         }
@@ -1073,10 +1094,8 @@ final class SimulatorMutations {
         if (action.isNotAvailable(unit)) {
             throw new SimulatorException("action_locked", "行动当前被锁定：" + action.getActionIdString());
         }
-        if (!action.canAfford(unit, true)) {
-            throw new SimulatorException(
-                    "insufficient_resources", "单位资源不足或行动支付被阻止：" + action.getActionIdString());
-        }
+        String rejection = SimulatorLogicTrace.paymentRejection(unit, action);
+        if (rejection != null) throw new SimulatorException(rejection, "位置行动未通过执行条件：" + action.getActionIdString());
     }
 
     private static BaseUnit findUnit(String unitId) throws SimulatorException {
