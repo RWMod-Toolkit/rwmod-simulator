@@ -84,9 +84,10 @@ public final class SimulatorServer implements AutoCloseable {
                 return;
             }
             String handshakeId = requestId(handshake);
+            boolean stepStatus;
             try {
                 validateRequest(handshake);
-                validateHandshake(handshake);
+                stepStatus = validateHandshake(handshake);
                 SimulatorProtocol.writeObject(socket.getOutputStream(), SimulatorProtocol.success(handshakeId, handshakeResult()));
             } catch (SimulatorException e) {
                 SimulatorProtocol.writeObject(socket.getOutputStream(), SimulatorProtocol.error(handshakeId, e));
@@ -117,6 +118,11 @@ public final class SimulatorServer implements AutoCloseable {
                             && new com.google.gson.JsonPrimitive("stop").equals(payload.getAsJsonObject().get("action"));
                     if (stopping) this.stopReplies.register();
                     JsonElement result = this.handler.handle(type, payload);
+                    // 旧客户端严格校验状态字段，扩展观测按连接协商。
+                    if (!stepStatus && ("status".equals(type) || "ping".equals(type) || "control".equals(type))) {
+                        result.getAsJsonObject().remove("stepRemaining");
+                        result.getAsJsonObject().remove("renderedTick");
+                    }
                     SimulatorProtocol.writeObject(socket.getOutputStream(), SimulatorProtocol.success(id, result));
                 } catch (SimulatorException e3) {
                     SimulatorProtocol.writeObject(socket.getOutputStream(), SimulatorProtocol.error(id, e3));
@@ -150,7 +156,7 @@ public final class SimulatorServer implements AutoCloseable {
         }
     }
 
-    private void validateHandshake(JsonObject request) throws SimulatorException {
+    private boolean validateHandshake(JsonObject request) throws SimulatorException {
         if (!"handshake".equals(request.get("type").getAsString())) {
             throw new SimulatorException("handshake_required", "连接第一帧必须是 handshake");
         }
@@ -174,6 +180,12 @@ public final class SimulatorServer implements AutoCloseable {
         if (!SimulatorProtocol.GAME_VERSION.equals(SimulatorProtocol.requireString(payload, "gameVersion", 16))) {
             throw new SimulatorException("game_version_mismatch", "游戏版本不匹配");
         }
+        JsonElement stepStatus = payload.get("stepStatus");
+        if (stepStatus == null) return false;
+        if (!stepStatus.isJsonPrimitive() || !stepStatus.getAsJsonPrimitive().isBoolean()) {
+            throw new SimulatorException("invalid_payload", "stepStatus 必须是布尔值");
+        }
+        return stepStatus.getAsBoolean();
     }
 
     private JsonObject handshakeResult() {

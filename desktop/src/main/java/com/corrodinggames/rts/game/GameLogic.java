@@ -656,6 +656,7 @@ public class GameLogic extends GameEngine {
         this.isLookModeEnabled = false;
         this.networkEngine.a(1L);
         this.currentTick = 0;
+        SimulatorHooks.guiLevelReset();
         this.globalSeed = 0;
         if (SimulatorHooks.isActive()) {
             Utility.resetSharedRandomSeed(SimulatorHooks.selectSeed(0));
@@ -1105,9 +1106,8 @@ public class GameLogic extends GameEngine {
     /* JADX WARN: Removed duplicated region for block: B:314:0x0948 A[EXC_TOP_SPLITTER, SYNTHETIC] */
     /* JADX INFO: renamed from: b */
     public void runGameLoopFrame(float float1, int integer) throws IOException, ConfigParseException {
-        if (this.currentTick == 2) {
-            this.probeLowMemory();
-        } else if (this.currentTick % 10000 == 0 && this.currentTick != 0) {
+        if ((!SimulatorHooks.isGuiReady() || this.gameSpeed != 0.0f)
+                && (this.currentTick == 2 || (this.currentTick % 10000 == 0 && this.currentTick != 0))) {
             this.probeLowMemory();
         }
 
@@ -1396,7 +1396,7 @@ public class GameLogic extends GameEngine {
                         this.accumulator = 0.0F;
                     }
                 } else if (!this.shouldSkipUpdate(false)) {
-                    this.update(float1);
+                    SimulatorHooks.updateSinglePlayer(this, float1);
                 }
 
                 if (this.shouldSkipUpdate(false)) {
@@ -1787,6 +1787,7 @@ public class GameLogic extends GameEngine {
         if (f2 != 1.0f) {
             graphicsInterface.a();
         }
+        SimulatorHooks.guiFrameDrawn();
     }
 
     /* JADX INFO: renamed from: j */

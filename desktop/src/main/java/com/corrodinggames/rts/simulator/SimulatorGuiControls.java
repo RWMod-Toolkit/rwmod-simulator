@@ -167,13 +167,15 @@ public final class SimulatorGuiControls {
     }
 
     public static void afterFrame(GameLogic game) {
+        SimulatorGuiRuntime runtime = SimulatorHooks.guiRuntime;
+        boolean rendered = runtime != null && runtime.frameRendered();
         frameNumber++;
         Request r = pending.get();
         if (r == null || r.done.isDone()) return;
         int w = Display.getWidth(), h = Display.getHeight();
         try {
             if (r.action.equals("screenshot")) {
-                if (capture != r) return;
+                if (capture != r || !rendered) return;
                 if (w <= 0 || h <= 0 || (long) w * h > 8_388_608) {
                     throw new SimulatorException("gui_frame_size", "请调整窗口分辨率后重试");
                 }

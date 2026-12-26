@@ -24,6 +24,7 @@ public final class SimulatorHooks {
     private static volatile List<ModSource> modSources = List.of();
     private static volatile List<String> loadedModIds = List.of();
     private static volatile Runnable guiReadyAction;
+    static volatile SimulatorGuiRuntime guiRuntime;
     private static final AtomicBoolean guiReady = new AtomicBoolean();
     private static final AtomicBoolean guiExitRequested = new AtomicBoolean();
 
@@ -35,6 +36,7 @@ public final class SimulatorHooks {
         modSources = List.copyOf(sources);
         loadedModIds = List.of();
         guiReadyAction = null;
+        guiRuntime = null;
         guiMap = null;
         guiReady.set(false);
         guiExitRequested.set(false);
@@ -48,6 +50,22 @@ public final class SimulatorHooks {
 
     public static String guiMap() {
         return guiMap;
+    }
+
+    public static void guiLevelReset() {
+        SimulatorGuiRuntime runtime = guiRuntime;
+        if (runtime != null) runtime.levelReset();
+    }
+
+    public static void guiFrameDrawn() {
+        SimulatorGuiRuntime runtime = guiRuntime;
+        if (runtime != null) runtime.frameDrawn();
+    }
+
+    public static void updateSinglePlayer(GameLogic game, float delta) throws IOException {
+        SimulatorGuiRuntime runtime = guiRuntime;
+        if (runtime == null) game.update(delta);
+        else runtime.update(delta);
     }
 
     public static void applyGuiRoomSettings(GameLogic game) {

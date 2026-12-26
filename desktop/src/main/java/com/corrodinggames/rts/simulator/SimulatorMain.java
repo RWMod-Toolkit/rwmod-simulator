@@ -23,7 +23,6 @@ import java.util.Set;
 
 public final class SimulatorMain {
     private static final String DEFAULT_MAP = "maps/skirmish/[p2]Small_Island (2p).tmx";
-    private static volatile SimulatorGuiRuntime guiRuntime;
 
     private SimulatorMain() {
     }
@@ -111,9 +110,11 @@ public final class SimulatorMain {
         SimulatorHooks.configureGui(SimulatorEngine.normalizeMap(config.map), config.aiDifficulty, config.noNukes);
         SimulatorHooks.setGuiReadyAction(() -> {
             try {
-                SimulatorHooks.applyGuiRoomSettings((GameLogic) GameEngine.getInstance());
+                GameLogic game = (GameLogic) GameEngine.getInstance();
+                SimulatorHooks.applyGuiRoomSettings(game);
                 SimulatorMutations.setAiFrozen(true);
-                guiRuntime = SimulatorGuiRuntime.start(
+                if (config.startPaused) game.gameSpeed = 0.0f;
+                SimulatorHooks.guiRuntime = SimulatorGuiRuntime.start(
                         Paths.get(config.sessionDirectory).toAbsolutePath().normalize(),
                         config.sessionId == null ? SimulatorProtocol.newSessionId() : config.sessionId,
                         config.engineBuildHash,
@@ -418,12 +419,20 @@ public final class SimulatorMain {
                     step.addProperty("action", "step");
                     step.addProperty("count", 3);
                     JsonObject status = runtime.handle("control", step).getAsJsonObject();
+                    int previousTime = status.get("gameTimeMillis").getAsInt();
+                    if (status.get("acceptedTick").getAsInt() != targetTick - 3
+                            || status.get("targetTick").getAsInt() != targetTick
+                            || status.get("completed").getAsBoolean() || status.get("stepRemaining").getAsInt() != 3) {
+                        throw new IllegalStateException("step_receipt_self_check_failed");
+                    }
                     long deadline = System.nanoTime() + 5_000_000_000L;
                     while (status.get("tick").getAsInt() < targetTick && System.nanoTime() < deadline) {
                         Thread.sleep(10L);
                         status = runtime.handle("status", new JsonObject()).getAsJsonObject();
                     }
-                    if (status.get("tick").getAsInt() < targetTick || engine.unitCount() != unitCountBeforeCompletion + 1) {
+                    if (status.get("tick").getAsInt() != targetTick || status.get("stepRemaining").getAsInt() != 0
+                            || !status.get("paused").getAsBoolean() || status.get("gameTimeMillis").getAsInt() <= previousTime
+                            || engine.unitCount() != unitCountBeforeCompletion + 1) {
                         JsonArray currentQueue = runtime.handle("unit_runtime", actionsPayload)
                                 .getAsJsonObject().getAsJsonArray("actionQueue");
                         throw new IllegalStateException("queue_action_completion_self_check_failed: targetTick="

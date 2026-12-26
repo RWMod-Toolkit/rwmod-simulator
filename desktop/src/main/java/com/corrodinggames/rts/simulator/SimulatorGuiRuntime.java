@@ -8,6 +8,7 @@ import com.corrodinggames.rts.gameFramework.GameEngine;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -25,6 +26,10 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
     private float resumeSpeed = 1.0f;
     private Float previousSpeed;
     private float previousResumeSpeed;
+    private int epoch;
+    private int stepBudget;
+    private int renderedTick = -1;
+    private int drawnTick = -1;
 
     private SimulatorGuiRuntime(
             GameLogic engine,
@@ -53,11 +58,6 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
             this.server.close();
             throw error;
         }
-        this.engine.recurringGameThreadTasks.a(() -> {
-            if (!this.closed.get() && this.engine.currentTick < Integer.MAX_VALUE) {
-                this.commandScheduler.enqueueDue(this.engine.currentTick + 1);
-            }
-        });
         this.shutdownHook = new Thread(this::close, "SimulatorGuiShutdown");
         Runtime.getRuntime().addShutdownHook(this.shutdownHook);
     }
@@ -82,6 +82,50 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
         SimulatorHooks.verifyConfiguredMods(engine.modManager);
         return new SimulatorGuiRuntime(
                 engine, sessionDirectory, sessionId, engineBuildHash, projectId, requestedMap, requestedSeed, requestedNoNukes, projectHash, dependencyHash);
+    }
+
+    void levelReset() {
+        epoch++;
+        commandScheduler.clearPending();
+        stepBudget = 0;
+        drawnTick = renderedTick = -1;
+        previousSpeed = null;
+        resumeSpeed = 1.0f;
+    }
+
+    void frameDrawn() {
+        drawnTick = engine.currentTick;
+    }
+
+    boolean frameRendered() {
+        int tick = drawnTick;
+        drawnTick = -1;
+        if (tick != engine.currentTick) return false;
+        renderedTick = tick;
+        return true;
+    }
+
+    void update(float delta) throws IOException {
+        if (closed.get()) return;
+        if (engine.gameSpeed != 0.0f) {
+            stepBudget = 0;
+            if (engine.currentTick < Integer.MAX_VALUE) commandScheduler.enqueueDue(engine.currentTick + 1);
+            engine.update(delta);
+            return;
+        }
+        // 原版 update(0) 仍会递增 Tick 并调度命令；暂停时只消费显式步数，给渲染和控制请求留出时间。
+        if (stepBudget == 0) return;
+        engine.gameSpeed = 1.0f;
+        try {
+            for (int i = 0; i < 32 && stepBudget > 0; i++) {
+                if (i > 0 && engine.shouldSkipUpdate(false)) break;
+                commandScheduler.enqueueDue(engine.currentTick + 1);
+                stepBudget--;
+                engine.update(SimulatorEngine.FIXED_DELTA);
+            }
+        } finally {
+            engine.gameSpeed = 0.0f;
+        }
     }
 
     @Override
@@ -128,9 +172,9 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
             case "unit" -> SimulatorUnitQueries.unit(payload);
             case "units" -> SimulatorUnitQueries.units(this.engine, payload);
             case "unit_actions" -> SimulatorUnitQueries.unitActions(payload);
-            case "unit_runtime" -> SimulatorRuntimeQueries.unitRuntime(payload, 0, this.engine.currentTick);
-            case "projectiles" -> SimulatorRuntimeQueries.projectiles(payload, 0, this.engine.currentTick);
-            case "effects" -> SimulatorRuntimeQueries.effects(payload, 0, this.engine.currentTick);
+            case "unit_runtime" -> SimulatorRuntimeQueries.unitRuntime(payload, epoch, this.engine.currentTick);
+            case "projectiles" -> SimulatorRuntimeQueries.projectiles(payload, epoch, this.engine.currentTick);
+            case "effects" -> SimulatorRuntimeQueries.effects(payload, epoch, this.engine.currentTick);
             case "mutate" -> SimulatorMutations.apply(payload);
             case "reload_units" -> reloadUnitData(payload, false);
             case "quick_reload" -> reloadUnitData(payload, true);
@@ -150,7 +194,9 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
         result.addProperty("gameSpeed", this.engine.gameSpeed);
         result.addProperty("gameTimeMillis", this.engine.gameTimeMillis);
         result.addProperty("tick", this.engine.currentTick);
-        result.addProperty("epoch", 0);
+        result.addProperty("epoch", epoch);
+        result.addProperty("stepRemaining", stepBudget);
+        if (renderedTick >= 0) result.addProperty("renderedTick", renderedTick);
         result.addProperty("seed", this.engine.globalSeed);
         result.addProperty("unitCount", BaseUnit.getGlobalUnitList().size());
         result.addProperty("customUnitTypeCount", CustomUnitConfig.activeConfigs.size());
@@ -179,6 +225,9 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
     private JsonObject control(JsonElement payload) throws SimulatorException {
         JsonObject object = SimulatorProtocol.requireObject(payload, "control payload");
         String action = SimulatorProtocol.requireString(object, "action", 32);
+        if (stepBudget > 0 && ("fastForward".equals(action) || "restoreSpeed".equals(action))) {
+            throw new SimulatorException("step_pending", "步进尚未完成，请先等待，或用 resume 取消剩余步数");
+        }
         switch (action) {
             case "fastForward": {
                 int speed = Math.toIntExact(SimulatorProtocol.requireInteger(object, "speed", 1, 10));
@@ -201,13 +250,18 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
                     previousSpeed = null;
                 }
                 break;
+            case "step":
             case "pause":
+                boolean stepping = "step".equals(action);
+                if (stepping) stepBudget = SimulatorRuntime.nextStepBudget(object, engine.currentTick, stepBudget);
                 if (this.engine.gameSpeed != 0.0f) {
                     this.resumeSpeed = this.engine.gameSpeed;
                 }
                 this.engine.gameSpeed = 0.0f;
+                if (stepping) return SimulatorRuntime.stepReceipt(status(), stepBudget);
                 break;
             case "resume":
+                stepBudget = 0;
                 this.engine.gameSpeed = this.resumeSpeed == 0.0f ? 1.0f : this.resumeSpeed;
                 break;
             case "stop":
@@ -217,7 +271,7 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
                 return result;
             default:
                 throw new SimulatorException(
-                        "unsupported_control", "有头仿真只支持 pause、resume 和 stop");
+                        "unsupported_control", "有头仿真支持 pause、step、resume、fastForward、restoreSpeed 和 stop");
         }
         return status();
     }

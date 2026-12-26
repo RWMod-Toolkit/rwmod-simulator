@@ -547,19 +547,9 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
                 this.stepBudget = 0;
                 break;
             case "step":
+                this.stepBudget = nextStepBudget(object, this.engine.tickNumber(), this.stepBudget);
                 this.paused = true;
-                int count = Math.toIntExact(
-                        SimulatorProtocol.optionalInteger(object, "count", 1, 1, 1_000_000));
-                if (this.stepBudget > 1_000_000 - count) {
-                    throw new SimulatorException("invalid_payload", "step count 累计超出范围");
-                }
-                this.stepBudget += count;
-                JsonObject response = status();
-                long tick = this.engine.tickNumber();
-                response.addProperty("acceptedTick", tick);
-                response.addProperty("targetTick", tick + this.stepBudget);
-                response.addProperty("completed", false);
-                return response;
+                return stepReceipt(status(), this.stepBudget);
             case "stop":
                 this.running = false;
                 break;
@@ -567,6 +557,25 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
                 throw new SimulatorException("invalid_payload", "不支持的 control action：" + action);
         }
         return status();
+    }
+
+    static int nextStepBudget(JsonObject object, int tick, int remaining) throws SimulatorException {
+        int count = (int) SimulatorProtocol.optionalInteger(object, "count", 1, 1, 1_000_000);
+        if (remaining > 1_000_000 - count) {
+            throw new SimulatorException("invalid_payload", "step count 累计超出范围");
+        }
+        if (tick > Integer.MAX_VALUE - remaining - count) {
+            throw new SimulatorException("tick_overflow", "目标 Tick 超出整数上限");
+        }
+        return remaining + count;
+    }
+
+    static JsonObject stepReceipt(JsonObject status, int remaining) {
+        int tick = status.get("tick").getAsInt();
+        status.addProperty("acceptedTick", tick);
+        status.addProperty("targetTick", tick + remaining);
+        status.addProperty("completed", false);
+        return status;
     }
 
     static JsonObject query(JsonElement payload) throws SimulatorException {
@@ -698,6 +707,8 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
     private JsonObject status() {
         JsonObject result = new JsonObject();
         result.addProperty("tick", this.engine.tickNumber());
+        result.addProperty("gameTimeMillis", this.engine.game().gameTimeMillis);
+        result.addProperty("stepRemaining", this.stepBudget);
         result.addProperty("epoch", this.epoch);
         result.addProperty("seed", this.engine.seed());
         result.addProperty("unitCount", this.engine.unitCount());
