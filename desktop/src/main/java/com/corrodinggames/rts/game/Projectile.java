@@ -6,6 +6,8 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import com.corrodinggames.rts.game.units.BaseUnit;
+import com.corrodinggames.rts.simulator.SimulatorLogicTrace;
+import com.corrodinggames.rts.simulator.SimulatorAudio;
 import com.corrodinggames.rts.game.units.FogRevealer;
 import com.corrodinggames.rts.game.units.OrderableUnit;
 import com.corrodinggames.rts.game.units.UnitMovementType;
@@ -230,6 +232,7 @@ public class Projectile extends PositionedObject {
     @Override // com.corrodinggames.rts.gameFramework.GameObject
     /* JADX INFO: renamed from: a */
     public void remove() {
+        if (!this.isDestroyed) SimulatorLogicTrace.projectileStage("logic.projectile.removed", this, this.l);
         a.remove(this);
         super.remove();
     }
@@ -565,6 +568,7 @@ public class Projectile extends PositionedObject {
     public static Projectile a(BaseUnit baseUnit, float f2, float f3) {
         Projectile projectile = new Projectile(false);
         projectile.j = baseUnit;
+        SimulatorLogicTrace.defer(projectile, null);
         projectile.posX = f2;
         projectile.posY = f3;
         projectile.ar = Color.a(255, 100, 30, 30);
@@ -657,6 +661,12 @@ public class Projectile extends PositionedObject {
     @Override // com.corrodinggames.rts.gameFramework.GameObject
     /* JADX INFO: renamed from: a */
     public void update(float f2) {
+        try (var projectile = SimulatorLogicTrace.projectile(this)) {
+            updateProjectile(f2);
+        }
+    }
+
+    private void updateProjectile(float f2) {
         if (!this.simulatorCreationRecorded) {
             this.simulatorCreationRecorded = true;
             com.corrodinggames.rts.simulator.SimulatorHooks.recordProjectileCreated(this);
@@ -1020,6 +1030,7 @@ public class Projectile extends PositionedObject {
                 PlayerTeam.c(fogRevealer);
             }
             if (z7) {
+                SimulatorLogicTrace.projectileStage("logic.projectile.impact", this, z8 ? null : baseUnit);
                 this.bn = true;
                 this.aV = this.posX;
                 this.aW = this.posY;
@@ -1145,11 +1156,14 @@ public class Projectile extends PositionedObject {
                             }
                             gameEngine.effectManager.createSmallExplosion(this.aV, this.aW, this.aX);
                             if (this.aR && !this.D) {
-                                gameEngine.soundEngine.playSoundAt(SoundEngine.missileHitSound, 0.5f, 1.0f + Utility.randomFloatInRange(-0.06f, 0.06f), this.aV, this.aW);
+                                gameEngine.soundEngine.playSoundAt(SoundEngine.missileHitSound, 0.5f,
+                                        1.0f + Utility.randomFloatInRange(-0.06f, 0.06f), this.aV, this.aW,
+                                        SimulatorAudio.begin(this.j, null, null, "hitSound", "world"));
                             }
                         }
                         if (this.D && projectileTemplate.explodeEffect == null) {
-                            gameEngine.soundEngine.playSoundAt(SoundEngine.nukeExplodeSound, 1.6f, 0.7f, this.aV, this.aW);
+                            gameEngine.soundEngine.playSoundAt(SoundEngine.nukeExplodeSound, 1.6f, 0.7f, this.aV, this.aW,
+                                    SimulatorAudio.begin(this.j, null, null, "nukeExplodeSound", "world"));
                             gameEngine.effectManager.setOverrideEffectQuality(EffectQuality.critical);
                             Effect effectCreateLightEffect = gameEngine.effectManager.createLightEffect(this.aV, this.aW, this.posZ, Color.a(255, 255, 255, 255));
                             if (effectCreateLightEffect != null) {

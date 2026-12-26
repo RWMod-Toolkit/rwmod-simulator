@@ -415,6 +415,7 @@ public class UnitSpawner {
                                     }
 
                                     PlayerTeam.c(var35);
+                                    com.corrodinggames.rts.simulator.SimulatorLogicTrace.mark("logic.unit.spawned", var17, var35);
                                     if (var35.bI() && var35 instanceof OrderableUnit) {
                                         var11.pathfindingEngine.a((OrderableUnit)var35);
                                     }

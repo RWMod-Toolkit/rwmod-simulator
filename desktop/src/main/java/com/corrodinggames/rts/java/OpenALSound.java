@@ -1,6 +1,7 @@
 package com.corrodinggames.rts.java;
 
 import com.corrodinggames.rts.gameFramework.GameEngine;
+import com.corrodinggames.rts.simulator.SimulatorAudio;
 import com.corrodinggames.rts.gameFramework.Utility;
 import com.corrodinggames.rts.gameFramework.audio.Sound;
 import com.corrodinggames.rts.gameFramework.audio.SoundFactory;
@@ -19,8 +20,13 @@ public class OpenALSound extends Sound {
 
     @Override // com.corrodinggames.rts.gameFramework.audio.Sound
     public void a(float f, float f2, int i, int i2, float f3) {
+        enqueue(f, f2, i, i2, f3, null);
+    }
+
+    public void enqueue(float f, float f2, int i, int i2, float f3, SimulatorAudio evidence) {
         SoundPlayRequest soundPlayRequest = (SoundPlayRequest) this.b.c.get();
         if (soundPlayRequest == null) {
+            if (evidence != null) evidence.suppress("requestPoolExhausted");
             return;
         }
         soundPlayRequest.b = f;
@@ -29,17 +35,27 @@ public class OpenALSound extends Sound {
         soundPlayRequest.e = i2;
         soundPlayRequest.f = f3;
         soundPlayRequest.a = this;
+        soundPlayRequest.evidence = evidence;
         this.b.b.offer(soundPlayRequest);
     }
 
-    public void b(float f, float f2, int i, int i2, float f3) {
+    void b(float f, float f2, int i, int i2, float f3, SimulatorAudio evidence) {
         if (this.a == null) {
+            if (evidence != null) evidence.suppress("assetNotLoaded");
             GameEngine.log("Sound not loaded");
             return;
         }
-        synchronized (this.b.b()) {
-            this.a.play(Utility.max(f, f2), f3, 0.0f);
+        long id;
+        try {
+            synchronized (this.b.b()) {
+                id = this.a.play(Utility.max(f, f2), f3, 0.0f);
+            }
+        } catch (RuntimeException error) {
+            if (evidence != null) evidence.backendFailure();
+            throw error;
         }
+        if (evidence != null) evidence.receipt(this.b.f.hasDevice(), id,
+                this.a instanceof com.corrodinggames.rts.java.audio.lwjgl.OpenALSound sound ? sound.preview : null);
     }
 
     @Override // com.corrodinggames.rts.gameFramework.audio.Sound

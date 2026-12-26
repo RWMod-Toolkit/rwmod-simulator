@@ -149,6 +149,19 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
 
     @Override
     public JsonElement handle(String type, JsonElement payload) throws SimulatorException {
+        if ("events".equals(type) && payload.isJsonObject() && payload.getAsJsonObject().has("eventStatus")) {
+            JsonObject request = payload.getAsJsonObject();
+            JsonObject options = SimulatorProtocol.requireObject(request.get("eventStatus"), "eventStatus");
+            long target = SimulatorProtocol.requireInteger(options, "targetTick", 0, Integer.MAX_VALUE);
+            long waitMs = SimulatorProtocol.requireInteger(options, "waitMs", 0, 100);
+            long cursor = SimulatorProtocol.optionalInteger(request, "cursor", 0, 0, Long.MAX_VALUE);
+            try {
+                this.events.awaitEvents(cursor, target, waitMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new SimulatorException("request_interrupted", "等待事件时被中断", e);
+            }
+        }
         if (!this.running) {
             throw new SimulatorException("session_stopped", "仿真会话已停止");
         }
@@ -210,6 +223,17 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
                     break;
                 case "events":
                     result = this.events.query(command.payload);
+                    if (command.payload.getAsJsonObject().has("eventStatus")) {
+                        JsonObject snapshot = new JsonObject();
+                        snapshot.addProperty("tick", this.engine.tickNumber());
+                        snapshot.addProperty("epoch", this.epoch);
+                        snapshot.addProperty("stepRemaining", this.stepBudget);
+                        snapshot.addProperty("stateHash", this.lastState.hash());
+                        snapshot.addProperty("eventBackpressured", this.events.isBackpressured());
+                        snapshot.addProperty("failed", this.failure != null);
+                        snapshot.addProperty("paused", this.paused);
+                        result.getAsJsonObject().add("status", snapshot);
+                    }
                     break;
                 case "query":
                     result = query(command.payload);

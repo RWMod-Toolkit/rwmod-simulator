@@ -9,8 +9,11 @@ public class SoundPlayRequest {
     int d;
     int e;
     float f;
+    com.corrodinggames.rts.simulator.SimulatorAudio evidence;
 
     public void a() {
-        this.a.b(this.b, this.c, this.d, this.e, this.f);
+        var request = evidence;
+        evidence = null;
+        this.a.b(this.b, this.c, this.d, this.e, this.f, request);
     }
 }

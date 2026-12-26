@@ -121,6 +121,7 @@ public final class EffectManager {
                 effectFindFreeEffect.o = true;
                 this.activeEffectsCount++;
             }
+            com.corrodinggames.rts.simulator.SimulatorLogicTrace.effect(effectFindFreeEffect);
             return effectFindFreeEffect;
         }
         return null;

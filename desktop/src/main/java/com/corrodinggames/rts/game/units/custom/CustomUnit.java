@@ -41,6 +41,7 @@ import com.corrodinggames.rts.gameFramework.utility.GameViewUtils;
 import com.corrodinggames.rts.gameFramework.utility.SlickToAndroidKeycodes;
 import com.corrodinggames.rts.gameFramework.utility.Vector3D;
 import com.corrodinggames.rts.simulator.SimulatorHooks;
+import com.corrodinggames.rts.simulator.SimulatorAudio;
 import com.corrodinggames.rts.simulator.SimulatorLogicTrace;
 import com.google.gson.JsonObject;
 
@@ -375,15 +376,19 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         if (this.unitConfig.whileNeutralConvertToTransportedTeam && this.team == PlayerTeam.TEAM_ALL) {
             changeTeam(baseUnit.team);
         }
-        a(UnitEventType.transportingNewUnit, baseUnit);
-        baseUnit.a(UnitEventType.enteredTransport, this);
+        try (var load = SimulatorLogicTrace.transport("logic.transport.loaded", this, baseUnit)) {
+            a(UnitEventType.transportingNewUnit, baseUnit);
+            baseUnit.a(UnitEventType.enteredTransport, this);
+        }
         GameEngine.getInstance().gameUI.deselectUnit(baseUnit);
     }
 
     /* JADX INFO: renamed from: D */
     public void unloadTransportedUnit(BaseUnit baseUnit) {
-        a(UnitEventType.transportUnloadedOrRemovedUnit, baseUnit);
-        baseUnit.a(UnitEventType.leftTransport, this);
+        try (var unload = SimulatorLogicTrace.transport("logic.transport.unloaded", this, baseUnit)) {
+            a(UnitEventType.transportUnloadedOrRemovedUnit, baseUnit);
+            baseUnit.a(UnitEventType.leftTransport, this);
+        }
         if (this.unitConfig.convertToNeutralIfNotTransporting && this.transportedUnits.size() == 0) {
             changeTeam(PlayerTeam.TEAM_ALL);
         }
@@ -713,6 +718,12 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
     }
 
     private boolean b(BaseUnit baseUnit, boolean z, boolean z2) {
+        try (var unload = SimulatorLogicTrace.transport("logic.transport.unloadRequest", this, baseUnit)) {
+            return unloadPassenger(baseUnit, z, z2);
+        }
+    }
+
+    private boolean unloadPassenger(BaseUnit baseUnit, boolean z, boolean z2) {
         boolean z3;
         float fFloatValue = 180.0f;
         if (this.unitConfig.exit_dirOffset != null) {
@@ -803,6 +814,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             }
         }
         if (!z3) {
+            SimulatorLogicTrace.mark("logic.transport.unloadBlocked", this, baseUnit);
             this.transportedUnits.add(baseUnit);
         } else {
             unloadTransportedUnit(baseUnit);
@@ -878,8 +890,9 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             fireUnit.setUnitTeam(PlayerTeam.TEAM_UNKNOWN);
             PlayerTeam.c(fireUnit);
         }
-        if (this.unitConfig.soundOnDeath != null) {
-            this.unitConfig.soundOnDeath.a(this.posX, this.posY, 1.0f);
+        if (this.unitConfig.soundOnDeath != null && !this.unitConfig.soundOnDeath.soundList.isEmpty()) {
+            this.unitConfig.soundOnDeath.play(this.posX, this.posY, 1.0f, false,
+                    SimulatorAudio.begin(this, null, "core", "soundOnDeath", "world"));
         }
         if (this.unitConfig.isBio) {
             if (this.unitConfig.soundOnDeath == null) {
@@ -1579,14 +1592,23 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             projectileA.K = shadowTexture.x;
             projectileA.L = shadowTexture.y;
         }
-        if (turretConfig.shootLightColor != null) {
-            gameEngine.effectManager.createLightEffect(vector3DD.a, vector3DD.b, this.posZ + vector3DD.c, turretConfig.shootLightColor.intValue());
-        }
-        if (turretConfig.shootFlameEffect != null) {
-            turretConfig.shootFlameEffect.a(vector3DD.a, vector3DD.b, this.posZ + vector3DD.c, this.movementLevels[i].targetX, this);
-        }
-        if (turretConfig.shootSound != null) {
-            turretConfig.shootSound.a(vector3DD.a, vector3DD.b, 1.0f + Utility.randomFloatInRange(-0.07f, 0.07f));
+        SimulatorLogicTrace.projectileStage("logic.projectile.fired", projectileA, baseUnit);
+        try (var firing = SimulatorLogicTrace.projectile(projectileA)) {
+            if (turretConfig.shootLightColor != null) {
+                gameEngine.effectManager.createLightEffect(vector3DD.a, vector3DD.b, this.posZ + vector3DD.c, turretConfig.shootLightColor.intValue());
+            }
+            if (turretConfig.shootFlameEffect != null) {
+                turretConfig.shootFlameEffect.a(vector3DD.a, vector3DD.b, this.posZ + vector3DD.c, this.movementLevels[i].targetX, this);
+            }
+            if (turretConfig.shootSound != null) {
+                // 原版即使列表为空也会消耗这次随机数，实际播放沿用 SoundList 的固定音高。
+                float pitch = 1.0f + Utility.randomFloatInRange(-0.07f, 0.07f);
+                if (!turretConfig.shootSound.soundList.isEmpty()) {
+                    var event = SimulatorAudio.begin(this, null, "turret_" + turretConfig.name, "shoot_sound", "world");
+                    if (event != null) event.projectile(projectileA.objectId);
+                    turretConfig.shootSound.play(vector3DD.a, vector3DD.b, pitch, false, event);
+                }
+            }
         }
         if (this.unitConfig.stopTargetingAfterFiring) {
             this.attackTarget = null;
@@ -2941,10 +2963,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             if (abstractUnitAction instanceof CustomAction) {
                 CustomAction customAction = (CustomAction) abstractUnitAction;
                 if (customAction.actionDef.playSoundToPlayerOnQueue != null) {
-                    GameEngine gameEngine = GameEngine.getInstance();
-                    if (this.team == gameEngine.playerTeam && !gameEngine.isMenuBackgroundMapActive()) {
-                        customAction.actionDef.playSoundToPlayerOnQueue.a();
-                    }
+                    customAction.actionDef.playSoundToPlayerOnQueue.global(this, customAction, "playSoundToPlayerOnQueue", true);
                 }
                 if (customAction.actionDef.spawnEffectsOnQueue != null) {
                     customAction.actionDef.spawnEffectsOnQueue.a(this.posX, this.posY, this.posZ, this.rotationSpeed, this);
@@ -3167,17 +3186,16 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
                 z = true;
             }
             if (customActionDef.playSoundAtUnit != null) {
-                customActionDef.playSoundAtUnit.a(this.posX, this.posY, 1.0f);
+                customActionDef.playSoundAtUnit.play(this.posX, this.posY, 1.0f, false,
+                        SimulatorAudio.begin(this, customAction, null, "playSoundAtUnit", "world"));
                 z = true;
             }
-            if (customActionDef.playSoundGlobally != null && !gameEngine.isMenuBackgroundMapActive()) {
-                customActionDef.playSoundGlobally.a();
+            if (customActionDef.playSoundGlobally != null &&
+                    customActionDef.playSoundGlobally.global(this, customAction, "playSoundGlobally", false)) {
                 z = true;
             }
             if (customActionDef.playSoundToPlayer != null) {
-                if (this.team == gameEngine.playerTeam && !gameEngine.isMenuBackgroundMapActive()) {
-                    customActionDef.playSoundToPlayer.a();
-                }
+                customActionDef.playSoundToPlayer.global(this, customAction, "playSoundToPlayer", true);
                 z = true;
             }
             if (customActionDef.logicActions.size > 0) {
@@ -4191,13 +4209,13 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
     @Override // com.corrodinggames.rts.game.units.OrderableUnit
     public boolean a(CommandType commandType) {
         if (commandType == CommandType.attack) {
-            return this.unitConfig.soundOnAttackOrder.a();
+            return this.unitConfig.soundOnAttackOrder.order(this, "soundOnAttackOrder");
         }
         if (commandType == CommandType.move) {
-            return this.unitConfig.soundOnMoveOrder.a();
+            return this.unitConfig.soundOnMoveOrder.order(this, "soundOnMoveOrder");
         }
         if (commandType == CommandType.newSelection) {
-            return this.unitConfig.soundOnNewSelection.a();
+            return this.unitConfig.soundOnNewSelection.order(this, "soundOnNewSelection");
         }
         return false;
     }
@@ -4265,12 +4283,16 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
 
     @Override // com.corrodinggames.rts.game.units.buildings.FactoryQueueInterface
     public void a(com.corrodinggames.rts.game.units.buildings.Projectile projectile) {
+        try (var queued = SimulatorLogicTrace.queued(this, projectile, true)) {
+            completeQueuedItem(projectile);
+        }
+    }
+
+    private void completeQueuedItem(com.corrodinggames.rts.game.units.buildings.Projectile projectile) {
         float fFloatValue;
         AbstractUnitAction abstractUnitActionValidateActionId = validateActionId(projectile.j);
-        try (var queued = SimulatorLogicTrace.resume(projectile)) {
-            if (abstractUnitActionValidateActionId != null && a(abstractUnitActionValidateActionId, projectile.h, projectile.i, 0, 0)) {
-                return;
-            }
+        if (abstractUnitActionValidateActionId != null && a(abstractUnitActionValidateActionId, projectile.h, projectile.i, 0, 0)) {
+            return;
         }
         float fFloatValue2 = 0.0f;
         if (this.unitConfig.isBuildingUnit && this.unitConfig.exit_dirOffset != null) {
@@ -4287,6 +4309,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         if (baseUnitA != null) {
             F(baseUnitA);
             PlayerTeam.c(baseUnitA);
+            SimulatorLogicTrace.mark("logic.unit.spawned", this, baseUnitA);
             a(UnitEventType.queuedUnitFinished, baseUnitA);
         }
     }
@@ -4690,6 +4713,7 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         simulatorAttachment.addProperty("slot", attachmentSlotDefinition.a());
         simulatorAttachment.addProperty("name", attachmentSlotDefinition.b());
         SimulatorHooks.recordRuntimeEvent("attachment.added", this, orderableUnit, simulatorAttachment);
+        SimulatorLogicTrace.attachment(this, orderableUnit, simulatorAttachment, true);
         orderableUnit.unitTransportCapacity = gameEngine.gameTimeMillis;
         orderableUnit.isAlive = false;
         return true;
@@ -4724,6 +4748,12 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
             unloadTransportedUnit(orderableUnit);
         }
         AttachmentManagerHook.a(this, attachmentSlotDefinition, (OrderableUnit) null);
+        if (SimulatorHooks.logicTrace() != null) {
+            JsonObject data = new JsonObject();
+            data.addProperty("slot", attachmentSlotDefinition.a());
+            data.addProperty("name", attachmentSlotDefinition.b());
+            SimulatorLogicTrace.attachment(this, orderableUnit, data, false);
+        }
         orderableUnit.parentEntity = null;
         orderableUnit.attachmentData = null;
         orderableUnit.f_();

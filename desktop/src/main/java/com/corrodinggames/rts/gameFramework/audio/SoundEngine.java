@@ -1,6 +1,7 @@
 package com.corrodinggames.rts.gameFramework.audio;
 
 import android.content.Context;
+import com.corrodinggames.rts.simulator.SimulatorAudio;
 import com.corrodinggames.rts.R;
 import com.corrodinggames.rts.gameFramework.AssetType;
 import com.corrodinggames.rts.gameFramework.GameEngine;
@@ -185,17 +186,34 @@ public class SoundEngine {
     public void playInterfaceSound(Sound sound, float f) {
         GameEngine gameEngine = GameEngine.getInstance();
         float f2 = f * gameEngine.settingsEngine.masterVolume * gameEngine.settingsEngine.interfaceVolume * sound.d;
-        if (!isVolumeEnabled(f2) || f2 < 0.01d || !trackSound(sound, f2)) {
+        var event = SimulatorAudio.begin(null, null, null, null, "interface");
+        if (event != null) event.engine(sound, f, true, soundDisabled);
+        if (!isVolumeEnabled(f2) || f2 < 0.01d) {
+            if (event != null) event.muted(soundDisabled);
+            return;
+        }
+        if (!trackSound(sound, f2)) {
+            if (event != null) event.suppress("duplicate");
             return;
         }
         if (gameEngine.isStopped) {
             f2 /= 20.0f;
         }
-        sound.a(f2, f2, 1, 0, 1.0f);
+        dispatch(event, sound, f2, 1.0f);
+    }
+
+    private void dispatch(SimulatorAudio event, Sound sound, float gain, float pitch) {
+        if (event == null) sound.a(gain, gain, 1, 0, pitch);
+        else event.dispatch(sound, gain, pitch);
     }
 
     /* JADX INFO: renamed from: c */
     public void playGameSound(Sound sound, float f) {
+        playGameSound(sound, f, SimulatorAudio.begin(null, null, null, null, "global"));
+    }
+
+    public void playGameSound(Sound sound, float f, SimulatorAudio event) {
+        if (event != null) event.engine(sound, f, false, soundDisabled);
         GameEngine gameEngine = GameEngine.getInstance();
         float f2 = f * gameEngine.settingsEngine.masterVolume * gameEngine.settingsEngine.gameVolume * sound.d;
         if (isVolumeEnabled(f2)) {
@@ -203,10 +221,11 @@ public class SoundEngine {
                 f2 /= 20.0f;
             }
             if (!trackSound(sound, f2)) {
+                if (event != null) event.suppress("duplicate");
                 return;
             }
-            sound.a(f2, f2, 1, 0, 1.0f);
-        }
+            dispatch(event, sound, f2, 1.0f);
+        } else if (event != null) event.muted(soundDisabled);
     }
 
     /* JADX INFO: renamed from: a */
@@ -216,6 +235,15 @@ public class SoundEngine {
 
     /* JADX INFO: renamed from: a */
     public void playSoundAt(Sound sound, float f, float f2, float f3, float f4) {
+        playSoundAt(sound, f, f2, f3, f4, SimulatorAudio.begin(null, null, null, null, "world"));
+    }
+
+    public void playSoundAt(Sound sound, float f, float f2, float f3, float f4, SimulatorAudio event) {
+        if (event != null) {
+            event.engine(sound, f, false, soundDisabled);
+            event.number("x", f3);
+            event.number("y", f4);
+        }
         if (isSoundEnabled()) {
             GameEngine gameEngine = GameEngine.getInstance();
             if (gameEngine.isStopped) {
@@ -229,7 +257,13 @@ public class SoundEngine {
             if (gameEngine.zoom < 0.5d) {
                 f = f * 4.0f * gameEngine.zoom * gameEngine.zoom;
             }
+            if (event != null) {
+                event.number("distanceSq", fDistanceSq);
+                event.number("range", f5);
+                event.number("scaledVolume", f);
+            }
             if (f <= 1.0f && !sound.f && fDistanceSq > f5 * f5) {
+                if (event != null) event.suppress("outOfRange");
                 return;
             }
             float fSqrt = (float) Math.sqrt(fDistanceSq);
@@ -238,7 +272,9 @@ public class SoundEngine {
                 f6 = 1.0f - ((fSqrt - gameEngine.halfVisibleWorldWidth) / gameEngine.halfVisibleWorldWidth);
             }
             float f7 = f6 * f;
+            if (event != null) event.number("attenuation", f6);
             if (f7 <= 0.05d && !sound.f) {
+                if (event != null) event.suppress("lowVolume");
                 return;
             }
             if (f7 > 1.0f) {
@@ -246,10 +282,11 @@ public class SoundEngine {
             }
             float f8 = f7 * gameEngine.settingsEngine.masterVolume * gameEngine.settingsEngine.gameVolume * sound.d;
             if (!trackSound(sound, f8)) {
+                if (event != null) event.suppress("duplicate");
                 return;
             }
-            sound.a(f8, f8, 1, 0, f2);
-        }
+            dispatch(event, sound, f8, f2);
+        } else if (event != null) event.muted(soundDisabled);
     }
 
     /* JADX INFO: renamed from: a */

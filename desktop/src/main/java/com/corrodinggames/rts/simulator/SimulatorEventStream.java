@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 public final class SimulatorEventStream implements AutoCloseable {
     public static final long DEFAULT_LIMIT_BYTES = 64L * 1024L * 1024L;
@@ -80,9 +81,9 @@ public final class SimulatorEventStream implements AutoCloseable {
         return appendRuntime(event, this.logic.current);
     }
 
-    public synchronized void recordRuntimeEvent(
+    public synchronized SimulatorLogicTrace.Cause recordRuntimeEvent(
             String eventType, BaseUnit actor, BaseUnit target, JsonObject payload) {
-        runtimeEvent(eventType, actor, target, payload, this.logic.current);
+        return runtimeEvent(eventType, actor, target, payload, this.logic.current);
     }
 
     private SimulatorLogicTrace.Cause runtimeEvent(String eventType, BaseUnit actor, BaseUnit target,
@@ -190,6 +191,7 @@ public final class SimulatorEventStream implements AutoCloseable {
             }
         }
         this.retainedBytes += this.transactionBytes;
+        if (this.transactionBytes > 0) notifyAll();
         clearTransaction();
         trimRetained();
         if (recorded != null) {
@@ -279,6 +281,19 @@ public final class SimulatorEventStream implements AutoCloseable {
         return this.traceRetainedBytes;
     }
 
+    // 仅网络线程合并连续的 Tick。达到目标、积压一页或逼近背压就立即交给引擎取快照。
+    synchronized void awaitEvents(long cursor, long target, long waitMs) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs);
+        while (cursor >= this.minimumReliableCursor && cursor <= this.latestReliableSequence
+                && this.latestReliableSequence - cursor < 64 && this.retainedBytes < this.limitBytes * 3 / 4) {
+            StoredEvent last = this.events.peekLast();
+            if (last != null && last.value().get("tick").getAsLong() >= target) return;
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) return;
+            TimeUnit.NANOSECONDS.timedWait(this, remaining);
+        }
+    }
+
     public synchronized JsonObject query(JsonElement payload) throws SimulatorException {
         JsonObject object = SimulatorProtocol.requireObject(payload, "events payload");
         int limit = Math.toIntExact(SimulatorProtocol.optionalInteger(object, "limit", 100, 1, 1_000));
@@ -308,12 +323,16 @@ public final class SimulatorEventStream implements AutoCloseable {
 
         JsonArray items = new JsonArray();
         long nextCursor = cursor;
+        long pageBytes = 0;
         for (StoredEvent stored : this.events) {
             if (stored.sequence() <= cursor) {
                 continue;
             }
+            // 为响应封套与同刻状态留出空间。单条超限由协议层明确拒绝，不跳过事件。
+            if (items.size() > 0 && pageBytes + stored.bytes() > SimulatorProtocol.MAX_FRAME_BYTES - 4096) break;
             nextCursor = stored.sequence();
             if (!matchesFilters(stored.value(), object)) continue;
+            pageBytes += stored.bytes();
             items.add(stored.value().deepCopy());
             if (items.size() >= limit) break;
         }
@@ -329,6 +348,7 @@ public final class SimulatorEventStream implements AutoCloseable {
         result.addProperty("cursor", cursor);
         result.addProperty("nextCursor", nextCursor);
         result.addProperty("hasMore", nextCursor < this.latestReliableSequence);
+        if (object.has("eventStatus")) result.addProperty("availableCursor", this.latestReliableSequence);
         result.addProperty("retainedBytes", this.retainedBytes);
         result.add("items", items);
         return result;
@@ -454,6 +474,7 @@ public final class SimulatorEventStream implements AutoCloseable {
         StoredEvent stored = stored(event);
         this.events.addLast(stored);
         this.latestReliableSequence = stored.sequence();
+        notifyAll();
         this.retainedBytes += stored.bytes();
         trimRetained();
         if (record && this.recording != null) {

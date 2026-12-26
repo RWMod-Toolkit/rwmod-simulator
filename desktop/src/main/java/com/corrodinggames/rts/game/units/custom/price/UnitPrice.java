@@ -6,6 +6,7 @@ import com.corrodinggames.rts.game.units.custom.ConfigParseException;
 import com.corrodinggames.rts.game.units.custom.CustomUnitConfig;
 import com.corrodinggames.rts.game.units.custom.logicBooleans.VariableScope;
 import com.corrodinggames.rts.game.units.custom.condition.resources.Resource;
+import com.corrodinggames.rts.simulator.SimulatorLogicTrace;
 import com.corrodinggames.rts.game.units.custom.condition.StoredResourceEntry;
 import com.corrodinggames.rts.game.units.custom.condition.StoredResources;
 import com.corrodinggames.rts.gameFramework.Utility;
@@ -375,6 +376,7 @@ public class UnitPrice extends PriceCondition implements Comparable<UnitPrice> {
 
     @Override // com.corrodinggames.rts.game.units.custom.price.PriceCondition
     public void a(BaseUnit baseUnit) {
+        var before = SimulatorLogicTrace.beforePrice(baseUnit, this);
         baseUnit.team.credits -= (double) this.b;
         baseUnit.currentEnergy -= this.c;
         baseUnit.currentHealth -= this.d;
@@ -385,10 +387,12 @@ public class UnitPrice extends PriceCondition implements Comparable<UnitPrice> {
             StoredResources.c(this.k, baseUnit);
         }
         d(baseUnit);
+        SimulatorLogicTrace.afterPrice(baseUnit, this, before);
     }
 
     @Override // com.corrodinggames.rts.game.units.custom.price.PriceCondition
     public void a(BaseUnit baseUnit, double d) {
+        var before = SimulatorLogicTrace.beforePrice(baseUnit, this);
         baseUnit.team.credits -= ((double) this.b) * d;
         baseUnit.currentEnergy = (float) (((double) baseUnit.currentEnergy) - (((double) this.c) * d));
         baseUnit.currentHealth = (float) (((double) baseUnit.currentHealth) - (((double) this.d) * d));
@@ -399,9 +403,11 @@ public class UnitPrice extends PriceCondition implements Comparable<UnitPrice> {
             StoredResources.b(this.k, baseUnit, d);
         }
         d(baseUnit);
+        SimulatorLogicTrace.afterPrice(baseUnit, this, before);
     }
 
     public void g(BaseUnit baseUnit) {
+        var before = SimulatorLogicTrace.beforePrice(baseUnit, this);
         if (this.b > 0) {
             baseUnit.team.b(this.b);
         } else {
@@ -416,9 +422,11 @@ public class UnitPrice extends PriceCondition implements Comparable<UnitPrice> {
             StoredResources.d(this.k, baseUnit);
         }
         d(baseUnit);
+        SimulatorLogicTrace.afterPrice(baseUnit, this, before);
     }
 
     public void h(BaseUnit baseUnit) {
+        var before = SimulatorLogicTrace.beforePrice(baseUnit, this);
         baseUnit.team.credits += (double) this.b;
         baseUnit.currentEnergy += this.c;
         baseUnit.currentHealth += this.d;
@@ -429,9 +437,11 @@ public class UnitPrice extends PriceCondition implements Comparable<UnitPrice> {
             StoredResources.d(this.k, baseUnit);
         }
         d(baseUnit);
+        SimulatorLogicTrace.afterPrice(baseUnit, this, before);
     }
 
     public void a(BaseUnit baseUnit, double d, boolean z) {
+        var before = SimulatorLogicTrace.beforePrice(baseUnit, this);
         if (z) {
             baseUnit.team.credits += ((double) this.b) * d;
         }
@@ -444,6 +454,7 @@ public class UnitPrice extends PriceCondition implements Comparable<UnitPrice> {
             StoredResources.c(this.k, baseUnit, d);
         }
         d(baseUnit);
+        SimulatorLogicTrace.afterPrice(baseUnit, this, before);
     }
 
     public boolean c() {

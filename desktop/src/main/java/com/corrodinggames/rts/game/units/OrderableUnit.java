@@ -30,6 +30,7 @@ import com.corrodinggames.rts.game.units.spatial.UnitSpatialCallback;
 import com.corrodinggames.rts.gameFramework.CommandTarget;
 import com.corrodinggames.rts.gameFramework.FormationGroup;
 import com.corrodinggames.rts.gameFramework.GameEngine;
+import com.corrodinggames.rts.simulator.SimulatorLogicTrace;
 import com.corrodinggames.rts.gameFramework.GameObject;
 import com.corrodinggames.rts.gameFramework.ProfilerSection;
 import com.corrodinggames.rts.gameFramework.Utility;
@@ -3582,6 +3583,7 @@ public abstract class OrderableUnit extends UnitBase {
     public UnitCommand appendMoveWaypoint(float f, float f2) {
         UnitCommand unitCommandAppendWaypoint = appendWaypoint();
         unitCommandAppendWaypoint.setMoveTarget(f, f2);
+        SimulatorLogicTrace.waypoint(this, unitCommandAppendWaypoint, "append");
         return unitCommandAppendWaypoint;
     }
 
@@ -3589,6 +3591,7 @@ public abstract class OrderableUnit extends UnitBase {
     public UnitCommand appendAttackWaypoint(BaseUnit baseUnit) {
         UnitCommand unitCommandAppendWaypoint = appendWaypoint();
         unitCommandAppendWaypoint.setAttackTarget(baseUnit);
+        SimulatorLogicTrace.waypoint(this, unitCommandAppendWaypoint, "append");
         return unitCommandAppendWaypoint;
     }
 
@@ -3596,6 +3599,7 @@ public abstract class OrderableUnit extends UnitBase {
     public UnitCommand appendAttackMoveWaypoint(float f, float f2) {
         UnitCommand unitCommandAppendWaypoint = appendWaypoint();
         unitCommandAppendWaypoint.setAttackMoveTarget(f, f2);
+        SimulatorLogicTrace.waypoint(this, unitCommandAppendWaypoint, "append");
         return unitCommandAppendWaypoint;
     }
 
@@ -3771,6 +3775,7 @@ public abstract class OrderableUnit extends UnitBase {
 
     /* JADX INFO: renamed from: ay */
     public void advanceWaypoint() {
+        if (this.waypointCount > 0) SimulatorLogicTrace.waypoint(this, this.waypoints[0], "advance");
         this.wayPointTimer = 0.0f;
         this.waypointDwellTimer = 0.0f;
         this.pathRetryTimer = 0.0f;
@@ -3815,6 +3820,8 @@ public abstract class OrderableUnit extends UnitBase {
     /* JADX INFO: renamed from: az */
     public void clearAllWaypoints() {
         int i = this.waypointCount;
+        if (com.corrodinggames.rts.simulator.SimulatorHooks.logicTrace() != null)
+            for (int slot = 0; slot < i; slot++) SimulatorLogicTrace.waypoint(this, this.waypoints[slot], "clear");
         if (this.waypointCount > 0) {
             onCurrentWaypointRemoved(this.waypoints[0]);
         }

@@ -84,13 +84,16 @@ public final class SimulatorServer implements AutoCloseable {
                 return;
             }
             String handshakeId = requestId(handshake);
-            boolean stepStatus, liveStatus;
+            boolean stepStatus, liveStatus, eventStatus;
             try {
                 validateRequest(handshake);
                 JsonObject features = validateHandshake(handshake);
                 stepStatus = feature(features, "stepStatus");
                 liveStatus = feature(features, "liveStatus");
-                SimulatorProtocol.writeObject(socket.getOutputStream(), SimulatorProtocol.success(handshakeId, handshakeResult()));
+                eventStatus = feature(features, "eventStatus") && this.handler instanceof SimulatorRuntime;
+                JsonObject result = handshakeResult();
+                if (eventStatus) result.addProperty("eventStatus", true);
+                SimulatorProtocol.writeObject(socket.getOutputStream(), SimulatorProtocol.success(handshakeId, result));
             } catch (SimulatorException e) {
                 SimulatorProtocol.writeObject(socket.getOutputStream(), SimulatorProtocol.error(handshakeId, e));
                 return;
@@ -116,6 +119,10 @@ public final class SimulatorServer implements AutoCloseable {
                     }
                     String type = request.get("type").getAsString();
                     JsonElement payload = request.get("payload");
+                    if (!eventStatus && "events".equals(type) && payload.isJsonObject()
+                            && payload.getAsJsonObject().has("eventStatus")) {
+                        throw new SimulatorException("unsupported_request", "未协商事件页状态");
+                    }
                     stopping = "control".equals(type) && payload.isJsonObject()
                             && new com.google.gson.JsonPrimitive("stop").equals(payload.getAsJsonObject().get("action"));
                     if (stopping) this.stopReplies.register();

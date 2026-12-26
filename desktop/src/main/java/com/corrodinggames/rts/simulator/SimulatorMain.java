@@ -28,6 +28,7 @@ public final class SimulatorMain {
     }
 
     public static void main(String[] args) {
+        SimulatorStartup.begin();
         System.setProperty("java.awt.headless", List.of(args).contains("--gui") ? "false" : "true");
         try {
             run(args);
@@ -57,7 +58,14 @@ public final class SimulatorMain {
             System.out.println(SimulatorProtocol.GSON.toJson(result));
             return;
         }
+        SimulatorStartup.mark("arguments");
         config.engineBuildHash = engineBuildHash();
+        SimulatorStartup.mark("classpathDigest");
+        if (config.prewarm) {
+            if (!config.server || !config.startPaused || config.recordingDirectory == null)
+                throw new IllegalArgumentException("只允许预热独立暂停批次");
+            SimulatorStartup.prewarm(Paths.get(config.sessionDirectory), config.sessionId);
+        }
         if (config.server) {
             runServer(config);
             return;
@@ -756,6 +764,7 @@ public final class SimulatorMain {
     private static final class Config {
         private boolean selfCheck;
         private boolean server;
+        private boolean prewarm;
         private boolean gui;
         private boolean protocolSelfCheck;
         private boolean startPaused;
@@ -784,6 +793,7 @@ public final class SimulatorMain {
                 switch (args[i]) {
                     case "--self-check" -> config.selfCheck = true;
                     case "--server" -> config.server = true;
+                    case "--prewarm" -> config.prewarm = true;
                     case "--gui" -> config.gui = true;
                     case "--protocol-self-check" -> config.protocolSelfCheck = true;
                     case "--start-paused" -> config.startPaused = true;

@@ -208,6 +208,7 @@ public class WaypointAction extends LogicAction {
         } else {
             unitCommandAp = customUnit.appendWaypoint();
         }
+        boolean written = true;
         if (this.waypointType == UnitCommandType.move) {
             unitCommandAp.setMoveTarget(f, f2);
         } else if (this.waypointType == UnitCommandType.attackMove) {
@@ -232,9 +233,12 @@ public class WaypointAction extends LogicAction {
             unitCommandAp.setBuildCommand(f, f2, this.waypointUnitType.c(), 1);
         } else {
             customUnit.advanceWaypoint();
+            written = false;
         }
         unitCommandAp.maxWayPointSurvivingTime = this.waypointMaxTime;
         unitCommandAp.isForceMove = true;
+        if (written && unitCommandAp != v) com.corrodinggames.rts.simulator.SimulatorLogicTrace.waypoint(
+                customUnit, unitCommandAp, this.prependWaypoint ? "prepend" : "append");
         if (this.triggerActionIfMatched != null) {
             this.triggerActionIfMatched.a(customUnit, new PointF(unitCommandAp.getTargetX(), unitCommandAp.getTargetY()), unitCommandAp.getTargetUnit(), i + 1, 0);
         }

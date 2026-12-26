@@ -11,6 +11,7 @@ public class OpenALSound implements Sound {
     private final OpenALAudio audio;
     private float duration;
     private int bytesUsed;
+    public com.corrodinggames.rts.simulator.SimulatorAudioClip.Pcm preview;
 
     public OpenALSound(OpenALAudio openALAudio) {
         this.audio = openALAudio;
@@ -24,6 +25,12 @@ public class OpenALSound implements Sound {
         byteBufferAllocateDirect.put(bArr, 0, length);
         byteBufferAllocateDirect.flip();
         this.bytesUsed = length;
+        // 保留同一份解码数据供会话试听，限制额外存活的内存，不再读取模组路径。
+        if (com.corrodinggames.rts.simulator.SimulatorHooks.guiMap() != null && length > 0 && i2 > 0
+                && (i == 1 || i == 2) && bArr.length <= audio.previewBytesLeft) {
+            preview = new com.corrodinggames.rts.simulator.SimulatorAudioClip.Pcm(bArr, i, i2);
+            audio.previewBytesLeft -= bArr.length;
+        }
         if (this.bufferID == -1) {
             this.bufferID = AL10.alGenBuffers();
             AL10.alBufferData(this.bufferID, i > 1 ? 4355 : 4353, byteBufferAllocateDirect.asShortBuffer(), i2);

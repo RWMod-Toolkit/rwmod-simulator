@@ -181,6 +181,7 @@ public class FactoryQueueManager {
                 this.c.add(projectile);
             }
             PlayerTeam.c(this.a);
+            com.corrodinggames.rts.simulator.SimulatorLogicTrace.queued(this.a, projectile, false);
         } else {
             this.d.add(projectile);
         }

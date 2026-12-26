@@ -28,6 +28,7 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
     private float previousResumeSpeed;
     private int epoch;
     private int stepBudget;
+    volatile SimulatorAudioSession audio = new SimulatorAudioSession();
     private int renderedTick = -1;
     private int drawnTick = -1;
 
@@ -86,6 +87,7 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
 
     void levelReset() {
         epoch++;
+        audio = new SimulatorAudioSession();
         commandScheduler.clearPending();
         stepBudget = 0;
         drawnTick = renderedTick = -1;
@@ -102,6 +104,7 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
         drawnTick = -1;
         if (tick != engine.currentTick) return false;
         renderedTick = tick;
+        audio.frame(tick);
         return true;
     }
 
@@ -134,17 +137,21 @@ public final class SimulatorGuiRuntime implements SimulatorServer.RequestHandler
             throw new SimulatorException("session_stopped", "有头仿真会话已停止");
         }
         if ("gui".equals(type)) return SimulatorGuiControls.execute(payload);
-        CompletableFuture<JsonElement> result = new CompletableFuture<>();
+        CompletableFuture<java.util.function.Supplier<JsonElement>> result = new CompletableFuture<>();
         this.engine.queueGameThreadTask(() -> {
             if (result.isDone() || this.closed.get()) return;
             try {
-                result.complete(dispatch(type, payload));
+                if ("audio".equals(type)) result.complete(audio.query(payload, epoch, engine.currentTick));
+                else {
+                    JsonElement response = dispatch(type, payload);
+                    result.complete(() -> response);
+                }
             } catch (Throwable error) {
                 result.completeExceptionally(error);
             }
         });
         try {
-            return result.get(30, TimeUnit.SECONDS);
+            return result.get(30, TimeUnit.SECONDS).get();
         } catch (InterruptedException error) {
             result.cancel(false);
             Thread.currentThread().interrupt();

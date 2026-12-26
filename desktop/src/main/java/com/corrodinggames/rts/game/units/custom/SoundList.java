@@ -1,7 +1,9 @@
 package com.corrodinggames.rts.game.units.custom;
 
+import com.corrodinggames.rts.game.units.custom.logic.CustomAction;
 import com.corrodinggames.rts.game.units.custom.logicBooleans.VariableScope;
 import com.corrodinggames.rts.gameFramework.GameEngine;
+import com.corrodinggames.rts.simulator.SimulatorAudio;
 import java.util.ArrayList;
 import java.util.Iterator;
 
@@ -22,16 +24,28 @@ public class SoundList {
         }
     }
 
-    public boolean a() {
-        return a(0.0f, 0.0f, 1.0f, true);
+    boolean order(CustomUnit unit, String key) {
+        return !soundList.isEmpty() && play(0, 0, 1, true, SimulatorAudio.begin(unit, null, "core", key, "global"));
     }
 
-    public boolean a(float f, float f2, float f3) {
-        return a(f, f2, f3, false);
+    boolean global(CustomUnit unit, CustomAction action, String key, boolean player) {
+        var event = SimulatorAudio.begin(unit, action, null, key, player ? "player" : "global");
+        GameEngine engine = GameEngine.getInstance();
+        if (player && unit.team != engine.playerTeam) {
+            if (event != null) event.suppress("teamMismatch");
+            return false;
+        }
+        if (engine.isMenuBackgroundMapActive()) {
+            if (event != null) event.suppress("menu");
+            return false;
+        }
+        play(0, 0, 1, true, event);
+        return true;
     }
 
-    public boolean a(float f, float f2, float f3, boolean z) {
+    boolean play(float f, float f2, float f3, boolean z, SimulatorAudio event) {
         if (this.soundList.size() == 0) {
+            if (event != null) event.suppress("emptyList");
             return false;
         }
         if (this.playIndex >= this.soundList.size()) {
@@ -39,10 +53,14 @@ public class SoundList {
         }
         SoundEntry soundEntry = (SoundEntry) this.soundList.get(this.playIndex);
         GameEngine gameEngine = GameEngine.getInstance();
+        if (event != null) {
+            event.selected(playIndex, soundList.size());
+            event.number("requestedPitch", f3);
+        }
         if (z) {
-            gameEngine.soundEngine.playGameSound(soundEntry.sound, soundEntry.volume);
+            gameEngine.soundEngine.playGameSound(soundEntry.sound, soundEntry.volume, event);
         } else {
-            gameEngine.soundEngine.playSound(soundEntry.sound, soundEntry.volume, f, f2);
+            gameEngine.soundEngine.playSoundAt(soundEntry.sound, soundEntry.volume, 1.0f, f, f2, event);
         }
         this.playIndex++;
         return true;

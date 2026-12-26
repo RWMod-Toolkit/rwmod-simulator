@@ -139,16 +139,27 @@ public final class SimulatorHooks {
         }
     }
 
+    static JsonObject projectileData(Projectile projectile, BaseUnit target) {
+        JsonObject data = SimulatorRuntimeQueries.projectileIdentity(projectile, target);
+        data.addProperty("projectileId", Long.toUnsignedString(projectile.objectId));
+        return data;
+    }
+
     public static void recordProjectileCreated(Projectile projectile) {
         SimulatorEventStream current = events;
-        if (current != null) current.recordRuntimeEvent("projectile.created", projectile.j, projectile.l,
-                SimulatorRuntimeQueries.projectileIdentity(projectile, projectile.l));
+        if (current == null) return;
+        var created = current.recordRuntimeEvent("projectile.created", projectile.j, projectile.l,
+                projectileData(projectile, projectile.l));
+        if (created != null && current.logic.enabled && current.logic.observes(projectile.j, null)) {
+            current.logic.current = created;
+            SimulatorLogicTrace.defer(projectile, created);
+        }
     }
 
     public static void recordProjectileHit(Projectile projectile, BaseUnit target) {
         SimulatorEventStream current = events;
         if (current != null) current.recordRuntimeEvent("projectile.hit", projectile.j, target,
-                SimulatorRuntimeQueries.projectileIdentity(projectile, target));
+                projectileData(projectile, target));
     }
 
     public static void recordUnitEvent(UnitEventType type, BaseUnit actor, BaseUnit target) {

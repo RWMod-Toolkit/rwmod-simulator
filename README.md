@@ -57,6 +57,14 @@ MCP 通过 `sim_trace` 的 `trace` 对象传参。实时示例为 `{"sessionId":
 
 追踪只涵盖接入观测的引擎路径。未记录的内部判断、采集范围外的事件和完整 Java 调用栈无法从时间顺序还原。没有记录时先检查采集是否已开始、筛选范围和版本支持。
 
+### 沿事件查因果和音效
+
+在场景中开启短窗口 `logicTrace`，先用 `rwmod sim run-read <runId> --view timeline --compact` 取事件编号，再用 `rwmod sim run-read <runId> --view chain --event-id <id> --direction both --depth 8 --compact` 查看上游和下游。追踪涵盖队列、资源、运输、消息、路径点、特效和声音等关系。只有明确的父事件或操作才会连线。窗口外和未记录的环节可能缺失。
+
+无头会话可查 `logic.sound` 的请求和抑制原因。GUI 中执行 `rwmod sim audio start --session <id>`，触发目标动作，再用同一会话的 `audio read`、`audio stop`、`audio export` 查提交结果和导出试听文件。当前 OpenAL 后端不支持会话混音回读。WAV 按已提交的音效、音量、音高和采样时钟重建，不含音乐和设备后处理。没有可重建音源时只返回原因。
+
+批量回归可用新版工具包的 `sim run --brief` 和 `sim batch-read <batchId>`。会话内按协商复用连接和事件页状态。实验选项 `--prewarm` 最多额外启动一个 JVM 提前加载下一场，每场仍独立建图和退出。内存或磁盘紧张时建议保留默认设置。
+
 ## 五分钟安装
 
 ### 1. 准备 rwmod-toolkit

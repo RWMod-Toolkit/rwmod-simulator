@@ -66,7 +66,9 @@ public final class SimulatorSessionRegistration implements AutoCloseable {
         registration.addProperty("aiDifficulty", engine.networkEngine.roomSettings.aiDifficulty);
         if (projectHash != null) registration.addProperty("projectHash", projectHash);
         if (dependencyHash != null) registration.addProperty("dependencyHash", dependencyHash);
+        SimulatorStartup.mark("serverInit");
         SimulatorState.Snapshot initial = SimulatorState.capture(engine);
+        SimulatorStartup.mark("firstHash");
         registration.addProperty("initialStateHash", initial.hash());
         JsonObject opening = new JsonObject();
         opening.addProperty("mode", SimulatorHooks.isGuiReady() ? "gui" : "headless");
@@ -89,6 +91,7 @@ public final class SimulatorSessionRegistration implements AutoCloseable {
             Files.deleteIfExists(temporary);
             throw e2;
         }
+        SimulatorStartup.finish();
         return new SimulatorSessionRegistration(target, sessionId, token);
     }
 

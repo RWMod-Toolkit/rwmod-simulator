@@ -303,7 +303,7 @@ final class SimulatorMutations {
         return changes;
     }
 
-    private static Map<String, Double> resourceValues(BaseUnit unit, UnitPrice price) {
+    static Map<String, Double> resourceValues(BaseUnit unit, UnitPrice price) {
         Map<String, Double> values = new LinkedHashMap<>();
         if (price.b != 0) values.put("credits", unit.team.credits);
         if (price.c != 0.0f) values.put("energy", (double) unit.currentEnergy);

@@ -56,6 +56,7 @@ public class SendMessageAction extends LogicAction {
             unit.a(UnitEventType.newMessage, customUnit, this.sendMessageWithTags, variableScope);
             return true;
         }
+        com.corrodinggames.rts.simulator.SimulatorLogicTrace.mark("logic.message.noTarget", customUnit, null);
         return true;
     }
 }

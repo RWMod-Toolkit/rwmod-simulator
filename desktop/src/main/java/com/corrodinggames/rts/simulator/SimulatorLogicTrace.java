@@ -1,6 +1,11 @@
 package com.corrodinggames.rts.simulator;
 
+import com.corrodinggames.rts.game.Projectile;
 import com.corrodinggames.rts.game.units.BaseUnit;
+import com.corrodinggames.rts.game.units.OrderableUnit;
+import com.corrodinggames.rts.game.units.UnitCommand;
+import com.corrodinggames.rts.game.units.custom.price.UnitPrice;
+import com.google.gson.JsonArray;
 import com.corrodinggames.rts.game.units.actions.AbstractUnitAction;
 import com.corrodinggames.rts.game.units.custom.CustomUnitConfig;
 import com.corrodinggames.rts.game.units.custom.logic.CustomAction;
@@ -20,6 +25,9 @@ public final class SimulatorLogicTrace {
             Collections.synchronizedMap(new WeakHashMap<>());
     private final SimulatorEventStream events;
     private final Map<Object, Cause> delayed = new WeakHashMap<>();
+    private final Map<BaseUnit, Cause> attachments = new WeakHashMap<>();
+    private final Map<BaseUnit, Cause> passengers = new WeakHashMap<>();
+    private final Map<UnitCommand, Cause> waypoints = new WeakHashMap<>();
     private int limit = 512, emitted, fromTick, toTick = Integer.MAX_VALUE;
     private String unitId, actionId;
     private long eventsCursor, traceCursor;
@@ -57,7 +65,7 @@ public final class SimulatorLogicTrace {
                 actionId = id;
                 limit = count;
                 emitted = 0;
-                delayed.clear();
+                stop();
                 fromTick = start;
                 toTick = end;
                 eventsCursor = reliable;
@@ -87,6 +95,9 @@ public final class SimulatorLogicTrace {
     void stop() {
         enabled = false;
         delayed.clear();
+        attachments.clear();
+        passengers.clear();
+        waypoints.clear();
     }
 
     boolean activeAt(int tick) {
@@ -109,6 +120,137 @@ public final class SimulatorLogicTrace {
         if (trace == null) return null;
         Cause cause = trace.delayed.remove(item);
         return cause == null ? null : trace.new Scope(cause, null, null, null, null);
+    }
+
+    private Cause point(String type, BaseUnit actor, BaseUnit target, JsonObject data) {
+        if (!enabled || !observes(actor, null)) return null;
+        JsonObject source = new JsonObject();
+        source.addProperty("kind", "engine");
+        return emit(type, actor, target, source, data, current);
+    }
+
+    public static void mark(String type, BaseUnit actor, BaseUnit target) {
+        var trace = SimulatorHooks.logicTrace();
+        if (trace != null) trace.point(type, actor, target, new JsonObject());
+    }
+
+    private Scope enter(Cause cause) {
+        return new Scope(cause, null, null, null, null);
+    }
+
+    public static Scope queued(BaseUnit actor, com.corrodinggames.rts.game.units.buildings.Projectile item, boolean finished) {
+        var trace = SimulatorHooks.logicTrace();
+        if (trace == null || !trace.activeAt(GameEngine.getInstance().currentTick)) return null;
+        JsonObject data = new JsonObject();
+        data.addProperty("actionId", item.j.getId());
+        if (finished) {
+            Cause parent = trace.delayed.remove(item);
+            if (parent == null) return null;
+            data.addProperty("queueLifecycleId", parent.id());
+            JsonObject source = new JsonObject();
+            source.addProperty("kind", "engine");
+            return trace.enter(trace.emit("logic.queue.completed", actor, item.i, source, data, parent));
+        }
+        Cause cause = trace.point("logic.queue.added", actor, item.i, data);
+        if (cause != null) trace.delayed.put(item, cause);
+        return null;
+    }
+
+    public static Scope projectile(Projectile projectile) {
+        var trace = SimulatorHooks.logicTrace();
+        return trace == null ? null : trace.enter(trace.delayed.get(projectile));
+    }
+
+    public static void projectileStage(String type, Projectile projectile, BaseUnit target) {
+        var trace = SimulatorHooks.logicTrace();
+        if (trace == null) return;
+        JsonObject data = SimulatorHooks.projectileData(projectile, target);
+        Cause cause = trace.point(type, projectile.j, target, data);
+        if (type.equals("logic.projectile.impact") && cause != null) trace.current = cause;
+        if (type.equals("logic.projectile.fired")) {
+            if (cause == null) trace.delayed.remove(projectile);
+            else trace.delayed.put(projectile, cause);
+        }
+    }
+
+    public static void effect(com.corrodinggames.rts.gameFramework.effects.Effect effect) {
+        var trace = SimulatorHooks.logicTrace();
+        if (trace == null) return;
+        trace.delayed.remove(effect);
+        if (trace.current == null) return;
+        JsonObject data = new JsonObject();
+        var slots = com.corrodinggames.rts.gameFramework.effects.EffectManager.effects;
+        for (int slot = 0; slot < slots.length; slot++) {
+            if (slots[slot] == effect) {
+                data.addProperty("slot", slot);
+                break;
+            }
+        }
+        // 本次分配事件的 recordId 标识生命周期，槽号只用于定位当前画面。
+        Cause cause = trace.point("logic.effect.allocated", null, null, data);
+        if (cause != null && trace.enabled) trace.delayed.put(effect, cause);
+    }
+
+    public static void attachment(BaseUnit parent, BaseUnit unit, JsonObject data, boolean added) {
+        var trace = SimulatorHooks.logicTrace();
+        if (trace == null) return;
+        Cause previous = trace.attachments.remove(unit);
+        if (previous != null) data.addProperty("attachmentLifecycleId", previous.id());
+        Cause cause = trace.point(added ? "logic.attachment.bound" : "logic.attachment.unbound", parent, unit, data);
+        if (added && cause != null) trace.attachments.put(unit, cause);
+    }
+
+    public static Scope transport(String type, BaseUnit parent, BaseUnit unit) {
+        var trace = SimulatorHooks.logicTrace();
+        if (trace == null) return null;
+        JsonObject data = new JsonObject();
+        Cause previous = trace.passengers.get(unit);
+        if (previous != null) data.addProperty("transportLifecycleId", previous.id());
+        Cause cause = trace.point(type, parent, unit, data);
+        if (type.equals("logic.transport.loaded") && cause != null) trace.passengers.put(unit, cause);
+        if (type.equals("logic.transport.unloaded")) trace.passengers.remove(unit);
+        return cause == null ? null : trace.enter(cause);
+    }
+
+    public static void waypoint(OrderableUnit unit, UnitCommand command, String operation) {
+        var trace = SimulatorHooks.logicTrace();
+        if (trace == null || command == null) return;
+        JsonObject data = new JsonObject();
+        data.addProperty("operation", operation);
+        data.addProperty("type", command.getCommandType().name());
+        data.addProperty("count", unit.getWaypointCount());
+        Cause previous = trace.waypoints.remove(command);
+        if (previous != null && !operation.equals("append") && !operation.equals("prepend"))
+            data.addProperty("waypointLifecycleId", previous.id());
+        Cause cause = trace.point("logic.waypoint", unit, command.getTargetUnit(), data);
+        if (cause != null && (operation.equals("append") || operation.equals("prepend"))) trace.waypoints.put(command, cause);
+    }
+
+    public static Map<String, Double> beforePrice(BaseUnit unit, UnitPrice price) {
+        var trace = SimulatorHooks.logicTrace();
+        return trace != null && trace.current != null && trace.observes(unit, null)
+                ? SimulatorMutations.resourceValues(unit, price) : null;
+    }
+
+    public static void afterPrice(BaseUnit unit, UnitPrice price, Map<String, Double> before) {
+        var trace = SimulatorHooks.logicTrace();
+        if (before == null || before.isEmpty() || trace == null) return;
+        JsonArray changes = new JsonArray();
+        SimulatorMutations.resourceValues(unit, price).forEach((key, value) -> {
+            Double old = before.get(key);
+            if (old == null || !Double.isFinite(old) || !Double.isFinite(value) || old.equals(value)) return;
+            JsonObject change = new JsonObject();
+            change.addProperty("resourceName", key);
+            change.addProperty("before", old);
+            change.addProperty("after", value);
+            change.addProperty("delta", value - old);
+            changes.add(change);
+        });
+        if (changes.size() == 0) return;
+        JsonObject data = new JsonObject();
+        data.add("resourceChanges", changes);
+        data.addProperty("scope", "unitPrice");
+        trace.point("logic.resource.write", unit, null, data);
     }
 
     public final class Scope implements AutoCloseable {
@@ -157,7 +299,7 @@ public final class SimulatorLogicTrace {
 
     private Scope activeAction;
 
-    private Cause emit(String type, BaseUnit actor, BaseUnit target, JsonObject source, JsonObject payload, Cause parent) {
+    Cause emit(String type, BaseUnit actor, BaseUnit target, JsonObject source, JsonObject payload, Cause parent) {
         if (++emitted == limit) stop();
         return events.recordLogic(GameEngine.getInstance().currentTick, type, actor, target, source, payload, parent);
     }
@@ -171,7 +313,13 @@ public final class SimulatorLogicTrace {
                     || actionId.equals(action.actionDef.displayName));
     }
 
-    private static JsonObject source(CustomAction action, String key) {
+    boolean observes(BaseUnit actor, CustomAction action) {
+        if (!activeAt(GameEngine.getInstance().currentTick)) return false;
+        if (unitId != null && (actor == null ? current == null : !unitId.equals(Long.toUnsignedString(actor.objectId)))) return false;
+        return current != null || actionId == null || action != null && matches(actor, action);
+    }
+
+    static JsonObject source(CustomAction action, String key) {
         JsonObject source = new JsonObject();
         source.addProperty("kind", "mod");
         String name = action.actionDef.displayName;
@@ -182,10 +330,10 @@ public final class SimulatorLogicTrace {
         return source;
     }
 
-    private static JsonObject payload(BaseUnit unit, CustomAction action) {
+    static JsonObject payload(BaseUnit unit, CustomAction action) {
         JsonObject payload = new JsonObject();
-        payload.addProperty("unitType", unit.r().getUnitTypeDescriptionShort());
-        payload.addProperty("actionId", action.getActionIdString());
+        if (unit.r() != null) payload.addProperty("unitType", unit.r().getUnitTypeDescriptionShort());
+        if (action != null) payload.addProperty("actionId", action.getActionIdString());
         // 只标出叶单位，继承后的属性实际来源由工具包结合有效配置定位。
         if (unit.r() instanceof CustomUnitConfig config && config.modInfo != null &&
                 config.modInfo.sourceFolder != null && config.configPath != null) {
@@ -265,8 +413,9 @@ public final class SimulatorLogicTrace {
         if (trace == null || unit != trace.checkingUnit || action != trace.checking || !(action instanceof CustomAction custom)) return;
         JsonObject data = payload(unit, custom);
         // 保留外层响应原值，内部未通过的具体条件由同一根事件的 logic.condition 表示。
-        for (String key : new String[]{"operation", "accepted", "failureReason", "queueCountBefore", "queueCountAfter"})
+        for (String key : new String[]{"operation", "accepted", "failureReason", "queueCountBefore", "queueCountAfter", "queueItemId", "resourceChanges"})
             data.add(key, result.get(key));
+        data.addProperty("resourceScope", "netOnly");
         trace.emit("logic.queue.result", unit, null, source(custom, null), data, trace.current);
     }
 

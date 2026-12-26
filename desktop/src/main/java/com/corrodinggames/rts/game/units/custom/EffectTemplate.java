@@ -320,8 +320,11 @@ public class EffectTemplate {
         if (gameObject != null && this.attachedToUnit) {
             EffectManager.attachEffectToGameObject(effectCreateEffectInternal, gameObject);
         }
-        if (this.alsoPlaySound != null) {
-            this.alsoPlaySound.a(f, f2, 1.0f);
+        if (this.alsoPlaySound != null && !this.alsoPlaySound.soundList.isEmpty()) {
+            try (var effect = com.corrodinggames.rts.simulator.SimulatorLogicTrace.resume(effectCreateEffectInternal)) {
+                this.alsoPlaySound.play(f, f2, 1.0f, false, com.corrodinggames.rts.simulator.SimulatorAudio.begin(
+                        gameObject instanceof BaseUnit unit ? unit : null, null, "effect_" + this.name, "alsoPlaySound", "world"));
+            }
         }
         if (i < 5 && this.alsoEmitEffects != null) {
             this.alsoEmitEffects.a(f, f2, f3, fA, gameObject, i + 1, (short) 0);

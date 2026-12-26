@@ -36,6 +36,7 @@ public class OpenALAudio implements Audio {
     private int mostRecetSound;
     ArrayList music;
     boolean noDevice;
+    int previewBytesLeft = 64 * 1024 * 1024;
 
     public OpenALAudio() {
         this(16, 9, 512);
@@ -249,7 +250,7 @@ public class OpenALAudio implements Audio {
     }
 
     public boolean hasDevice() {
-        return this.noDevice;
+        return !this.noDevice;
     }
 
     public void update() {

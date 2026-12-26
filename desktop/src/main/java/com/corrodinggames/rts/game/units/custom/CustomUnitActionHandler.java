@@ -69,8 +69,7 @@ public class CustomUnitActionHandler {
         }
         Iterator it = this.actions.iterator();
         while (it.hasNext()) {
-            var queued = customUnit.unitEffectManager.a((PopupQueueAction) ((AbstractUnitAction) it.next()), false, pointF, baseUnit);
-            com.corrodinggames.rts.simulator.SimulatorLogicTrace.defer(queued, null);
+            customUnit.unitEffectManager.a((PopupQueueAction) ((AbstractUnitAction) it.next()), false, pointF, baseUnit);
         }
     }
 }

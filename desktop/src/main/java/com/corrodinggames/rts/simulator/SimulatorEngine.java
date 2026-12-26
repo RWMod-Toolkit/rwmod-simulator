@@ -76,7 +76,10 @@ public final class SimulatorEngine implements AutoCloseable {
         game.pendingGameView = view;
         game.currentMapPath = normalizeMap(map);
         SimulatorEngine simulator = new SimulatorEngine(game, aiDifficulty, noNukes);
+        SimulatorStartup.mark("engineSetup");
+        SimulatorStartup.awaitStart();
         simulator.rebuildWorld();
+        SimulatorStartup.mark("mapLoad");
         return simulator;
     }
 
