@@ -46,6 +46,7 @@ import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.LinkedList;
 import java.util.Map;
@@ -830,73 +831,8 @@ public final class SimulatorState {
         changes.add(change);
     }
 
-    private static void addEntityChange(
-            JsonArray changes,
-            String collection,
-            String key,
-            JsonObject before,
-            JsonObject after) {
-        String path = "/" + collection + "/" + escapePointer(key);
-        if (before == null || after == null) {
-            JsonObject change = new JsonObject();
-            change.addProperty("path", path);
-            change.add("before", before == null ? JsonNull.INSTANCE : before.deepCopy());
-            change.add("after", after == null ? JsonNull.INSTANCE : after.deepCopy());
-            changes.add(change);
-            return;
-        }
-        TreeSet<String> fields = new TreeSet<>(before.keySet());
-        fields.addAll(after.keySet());
-        for (String field : fields) {
-            JsonElement beforeValue = before.get(field);
-            JsonElement afterValue = after.get(field);
-            if (beforeValue == null || afterValue == null) {
-                JsonObject change = new JsonObject();
-                change.addProperty("path", path + "/" + escapePointer(field));
-                change.add("before", beforeValue == null ? JsonNull.INSTANCE : beforeValue.deepCopy());
-                change.add("after", afterValue == null ? JsonNull.INSTANCE : afterValue.deepCopy());
-                changes.add(change);
-            } else {
-                addValueChange(changes, path + "/" + escapePointer(field), beforeValue, afterValue);
-            }
-        }
-    }
-
-    private static void addEntityChanges(
-            JsonArray changes,
-            String collection,
-            String keyField,
-            JsonArray before,
-            JsonArray after) {
-        Map<String, JsonObject> beforeByKey = entitiesByKey(before, keyField);
-        Map<String, JsonObject> afterByKey = entitiesByKey(after, keyField);
-        TreeSet<String> keys = new TreeSet<>(beforeByKey.keySet());
-        keys.addAll(afterByKey.keySet());
-        for (String key : keys) {
-            addEntityChange(changes, collection, key, beforeByKey.get(key), afterByKey.get(key));
-        }
-    }
-
-    private static void addObjectChanges(
-            JsonArray changes,
-            String path,
-            JsonObject before,
-            JsonObject after) {
-        TreeSet<String> fields = new TreeSet<>(before.keySet());
-        fields.addAll(after.keySet());
-        for (String field : fields) {
-            JsonElement beforeValue = before.get(field);
-            JsonElement afterValue = after.get(field);
-            if (beforeValue == null || afterValue == null) {
-                addChange(changes, path + "/" + escapePointer(field), beforeValue, afterValue);
-            } else {
-                addValueChange(changes, path + "/" + escapePointer(field), beforeValue, afterValue);
-            }
-        }
-    }
-
     private static Map<String, JsonObject> entitiesByKey(JsonArray values, String keyField) {
-        TreeMap<String, JsonObject> result = new TreeMap<>();
+        Map<String, JsonObject> result = new HashMap<>();
         for (JsonElement value : values) {
             JsonObject object = value.getAsJsonObject();
             result.put(object.get(keyField).getAsString(), object);
@@ -933,6 +869,21 @@ public final class SimulatorState {
             return this.value.getAsJsonObject("nativeChecksum").deepCopy();
         }
 
+        private void diffEntities(JsonArray changes, Snapshot previous, String collection, String keyField) {
+            // 采样时已经计算各集合的哈希，未变化的集合无需重建实体索引。
+            if (this.hashes.get(collection).equals(previous.hashes.get(collection))) return;
+            Map<String, JsonObject> before = entitiesByKey(previous.value.getAsJsonArray(collection), keyField);
+            Map<String, JsonObject> after = entitiesByKey(this.value.getAsJsonArray(collection), keyField);
+            TreeSet<String> keys = new TreeSet<>(before.keySet());
+            keys.addAll(after.keySet());
+            for (String key : keys) {
+                String path = "/" + collection + "/" + escapePointer(key);
+                JsonObject a = before.get(key), b = after.get(key);
+                if (a == null || b == null) addChange(changes, path, a, b);
+                else addValueChange(changes, path, a, b);
+            }
+        }
+
         public JsonObject deltaFrom(Snapshot previous) {
             JsonArray changes = new JsonArray();
             addValueChange(changes, "/tick", previous.value.get("tick"), this.value.get("tick"));
@@ -947,59 +898,15 @@ public final class SimulatorState {
                     "/aiFrozen",
                     previous.value.get("aiFrozen"),
                     this.value.get("aiFrozen"));
-            addEntityChanges(
-                    changes,
-                    "teams",
-                    "teamId",
-                    previous.value.getAsJsonArray("teams"),
-                    this.value.getAsJsonArray("teams"));
-            addEntityChanges(
-                    changes,
-                    "units",
-                    "id",
-                    previous.value.getAsJsonArray("units"),
-                    this.value.getAsJsonArray("units"));
-            addEntityChanges(
-                    changes,
-                    "projectiles",
-                    "id",
-                    previous.value.getAsJsonArray("projectiles"),
-                    this.value.getAsJsonArray("projectiles"));
-            addEntityChanges(
-                    changes,
-                    "ai",
-                    "teamId",
-                    previous.value.getAsJsonArray("ai"),
-                    this.value.getAsJsonArray("ai"));
-            addEntityChanges(
-                    changes,
-                    "paths",
-                    "id",
-                    previous.value.getAsJsonArray("paths"),
-                    this.value.getAsJsonArray("paths"));
-            addEntityChanges(
-                    changes,
-                    "tasks",
-                    "id",
-                    previous.value.getAsJsonArray("tasks"),
-                    this.value.getAsJsonArray("tasks"));
-            addEntityChanges(
-                    changes,
-                    "commands",
-                    "id",
-                    previous.value.getAsJsonArray("commands"),
-                    this.value.getAsJsonArray("commands"));
-            addObjectChanges(
-                    changes,
-                    "/rng",
-                    previous.value.getAsJsonObject("rng"),
-                    this.value.getAsJsonObject("rng"));
-            addEntityChanges(
-                    changes,
-                    "modRuntime",
-                    "id",
-                    previous.value.getAsJsonArray("modRuntime"),
-                    this.value.getAsJsonArray("modRuntime"));
+            diffEntities(changes, previous, "teams", "teamId");
+            diffEntities(changes, previous, "units", "id");
+            diffEntities(changes, previous, "projectiles", "id");
+            diffEntities(changes, previous, "ai", "teamId");
+            diffEntities(changes, previous, "paths", "id");
+            diffEntities(changes, previous, "tasks", "id");
+            diffEntities(changes, previous, "commands", "id");
+            addValueChange(changes, "/rng", previous.value.get("rng"), this.value.get("rng"));
+            diffEntities(changes, previous, "modRuntime", "id");
 
             JsonObject delta = new JsonObject();
             delta.addProperty("fromHash", previous.hash());

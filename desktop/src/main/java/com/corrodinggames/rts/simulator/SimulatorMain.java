@@ -235,6 +235,7 @@ public final class SimulatorMain {
             loop.start();
             int stepCount = 0;
             try {
+                String initialHash = runtime.handle("status", new JsonObject()).getAsJsonObject().get("stateHash").getAsString();
                 JsonObject mobile = runtime.handle("spawn", spawnPayload("tank", 0, 640.0f, 360.0f))
                         .getAsJsonObject();
                 String mobileId = requireField(mobile, "unitId");
@@ -602,17 +603,27 @@ public final class SimulatorMain {
                 if (runtime.handle("events", eventFilter).getAsJsonObject().getAsJsonArray("items").size() == 0) {
                     throw new IllegalStateException("event_filter_self_check_failed");
                 }
+                String lastHash = initialHash;
                 int stateDeltaCount = 0;
                 Set<String> changedPaths = new HashSet<>();
                 for (JsonElement item : events.getAsJsonArray("items")) {
                     if ("state.delta".equals(item.getAsJsonObject().get("eventType").getAsString())) {
                         stateDeltaCount++;
-                        for (JsonElement change : item.getAsJsonObject()
-                                .getAsJsonObject("payload")
-                                .getAsJsonArray("changes")) {
+                        JsonObject delta = item.getAsJsonObject().getAsJsonObject("payload");
+                        JsonArray changes = delta.getAsJsonArray("changes");
+                        if (!lastHash.equals(delta.get("fromHash").getAsString())
+                                || changes.size() != delta.get("changedCount").getAsInt()
+                                || !delta.get("toHash").equals(delta.getAsJsonObject("hashes").get("overall"))) {
+                            throw new IllegalStateException("状态增量不连续或条数错误：" + stateDeltaCount);
+                        }
+                        lastHash = delta.get("toHash").getAsString();
+                        for (JsonElement change : changes) {
                             changedPaths.add(change.getAsJsonObject().get("path").getAsString());
                         }
                     }
+                }
+                if (!lastHash.equals(runtime.handle("status", new JsonObject()).getAsJsonObject().get("stateHash").getAsString())) {
+                    throw new IllegalStateException("末次状态增量与会话状态不符");
                 }
                 if (stateDeltaCount != stepCount) {
                     throw new IllegalStateException(
