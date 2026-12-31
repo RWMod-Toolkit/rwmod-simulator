@@ -19,6 +19,8 @@ public final class SimulatorEventStreamSelfCheck {
     public static void main(String[] args) throws Exception {
         Path temporaryDirectory = Files.createTempDirectory("rwmod-simulator-recording-");
         try {
+            verifyCursorPages();
+            verifyTracePageBudget();
             verifyTraceGap();
             verifyLogicTrace();
             verifyReliableBackpressure();
@@ -26,6 +28,64 @@ public final class SimulatorEventStreamSelfCheck {
             System.out.println("simulator event stream self-check: ok");
         } finally {
             deleteTree(temporaryDirectory);
+        }
+    }
+
+    private static void verifyCursorPages() throws SimulatorException {
+        try (SimulatorEventStream stream = new SimulatorEventStream(32 * 1024, 16 * 1024, null)) {
+            JsonObject payload = new JsonObject();
+            // 两条流共享序号，交错写入并触发裁剪，不能把序号当数组下标。
+            for (int i = 0; i < 2_000; i++) {
+                stream.recordLoadEvent("load.check", i, payload);
+                stream.recordTraceEvent("trace.check", i, payload);
+            }
+            for (boolean trace : new boolean[] {false, true}) {
+                JsonObject request = JsonParser.parseString(
+                        "{\"kind\":\"events\",\"limit\":1,\"fromTick\":1998,\"toTick\":1999}").getAsJsonObject();
+                request.add("eventTypes", JsonParser.parseString("[\"load.check\",\"trace.check\"]"));
+                long cursor = 0;
+                for (int i = 1998; i < 2000; i++) {
+                    JsonObject page = trace ? stream.queryTrace(request) : stream.query(request);
+                    JsonObject item = page.getAsJsonArray("items").get(0).getAsJsonObject();
+                    cursor = page.get("nextCursor").getAsLong();
+                    if (item.get("tick").getAsInt() != i || cursor != item.get("sequence").getAsLong()) {
+                        throw new IllegalStateException("裁剪或交错序号导致翻页错误");
+                    }
+                    request.addProperty("cursor", cursor);
+                }
+                cursor = (trace ? stream.queryTrace(request) : stream.query(request)).get("nextCursor").getAsLong();
+                request.addProperty("cursor", cursor);
+                request.add("actorIds", JsonParser.parseString("[\"2\",false]"));
+                try {
+                    if (trace) stream.queryTrace(request); else stream.query(request);
+                    throw new IllegalStateException("空页未校验筛选条件");
+                } catch (SimulatorException error) {
+                    if (!"invalid_payload".equals(error.code())) throw error;
+                }
+                request.remove("actorIds");
+                request.addProperty("cursor", cursor - 2);
+                request.add("eventTypes", JsonParser.parseString("[]"));
+                JsonObject empty = trace ? stream.queryTrace(request) : stream.query(request);
+                if (empty.get("nextCursor").getAsLong() != cursor || empty.getAsJsonArray("items").size() != 0) {
+                    throw new IllegalStateException("未命中的筛选没有推进游标");
+                }
+            }
+        }
+    }
+
+    private static void verifyTracePageBudget() throws SimulatorException {
+        try (SimulatorEventStream stream = new SimulatorEventStream()) {
+            JsonObject payload = new JsonObject();
+            payload.addProperty("text", "测".repeat(400_000));
+            for (int tick = 0; tick < 8; tick++) stream.recordTraceEvent("trace.large", tick, payload);
+            JsonObject query = JsonParser.parseString("{\"kind\":\"events\"}").getAsJsonObject();
+            JsonObject page = stream.queryTrace(query);
+            if (!page.get("hasMore").getAsBoolean()) throw new IllegalStateException("追踪分页超过协议帧上限");
+            query.add("cursor", page.get("nextCursor"));
+            JsonObject next = stream.queryTrace(query);
+            if (page.getAsJsonArray("items").size() + next.getAsJsonArray("items").size() != 8
+                    || next.getAsJsonArray("items").get(0).getAsJsonObject().get("tick").getAsInt()
+                    != page.getAsJsonArray("items").size()) throw new IllegalStateException("跨页遗漏追踪事件");
         }
     }
 

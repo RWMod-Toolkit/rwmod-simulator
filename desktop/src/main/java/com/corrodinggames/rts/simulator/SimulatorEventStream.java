@@ -8,11 +8,12 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 public final class SimulatorEventStream implements AutoCloseable {
@@ -23,8 +24,8 @@ public final class SimulatorEventStream implements AutoCloseable {
 
     private final long limitBytes;
     private final long traceLimitBytes;
-    private final ArrayDeque<StoredEvent> events = new ArrayDeque<>();
-    private final ArrayDeque<StoredEvent> traceEvents = new ArrayDeque<>();
+    private final EventBuffer events = new EventBuffer();
+    private final EventBuffer traceEvents = new EventBuffer();
     private final ArrayList<PendingEvent> transaction = new ArrayList<>();
     // 以对象身份区分同名客户端注销前后的两次订阅。
     static final class Subscription {
@@ -341,20 +342,7 @@ public final class SimulatorEventStream implements AutoCloseable {
         }
 
         JsonArray items = new JsonArray();
-        long nextCursor = cursor;
-        long pageBytes = 0;
-        for (StoredEvent stored : this.events) {
-            if (stored.sequence() <= cursor) {
-                continue;
-            }
-            // 为响应封套与同刻状态留出空间。单条超限由协议层明确拒绝，不跳过事件。
-            if (items.size() > 0 && pageBytes + stored.bytes() > SimulatorProtocol.MAX_FRAME_BYTES - 4096) break;
-            nextCursor = stored.sequence();
-            if (!matchesFilters(stored.value(), object)) continue;
-            pageBytes += stored.bytes();
-            items.add(stored.value().deepCopy());
-            if (items.size() >= limit) break;
-        }
+        long nextCursor = this.events.read(object, cursor, limit, items);
         if (clientId != null) {
             if (reliable) {
                 Subscription current = this.reliableAcks.computeIfAbsent(clientId, ignored -> new Subscription());
@@ -385,16 +373,7 @@ public final class SimulatorEventStream implements AutoCloseable {
         validateCursor(cursor, this.minimumTraceCursor, this.latestTraceSequence, "trace");
 
         JsonArray items = new JsonArray();
-        long nextCursor = cursor;
-        for (StoredEvent stored : this.traceEvents) {
-            if (stored.sequence() <= cursor) {
-                continue;
-            }
-            nextCursor = stored.sequence();
-            if (!matchesFilters(stored.value(), object)) continue;
-            items.add(stored.value().deepCopy());
-            if (items.size() >= limit) break;
-        }
+        long nextCursor = this.traceEvents.read(object, cursor, limit, items);
         JsonObject result = new JsonObject();
         result.addProperty("kind", "events");
         result.addProperty("cursor", cursor);
@@ -559,53 +538,109 @@ public final class SimulatorEventStream implements AutoCloseable {
         return value.getAsBoolean();
     }
 
-    private static boolean matchesFilters(JsonObject event, JsonObject filter) throws SimulatorException {
-        int tick = event.get("tick").getAsInt();
-        if (filter.has("fromTick")
-                && tick < SimulatorProtocol.requireInteger(filter, "fromTick", 0, Integer.MAX_VALUE)) return false;
-        if (filter.has("toTick")
-                && tick > SimulatorProtocol.requireInteger(filter, "toTick", 0, Integer.MAX_VALUE)) return false;
-        return arrayContains(filter, "recordIds", event.get("recordId").getAsString(), 1_000, 2_048)
-                && arrayContains(filter, "eventTypes", event.get("eventType").getAsString(), 256, 256)
-                && arrayContains(filter, "phases", event.get("phase").getAsString(), 16, 32)
-                && unitReferenceMatches(filter, "actorIds", event.get("actor"))
-                && unitReferenceMatches(filter, "targetIds", event.get("target"));
+    // 两条流共享 sequence，可能有跳号。只按序号定位，不能按 Tick 二分（重载会重置 Tick）。
+    private static final class EventBuffer {
+        private final ArrayList<StoredEvent> rows = new ArrayList<>();
+        private int head;
+
+        void addLast(StoredEvent event) { rows.add(event); }
+        int size() { return rows.size() - head; }
+        boolean isEmpty() { return size() == 0; }
+        StoredEvent peekFirst() { return isEmpty() ? null : rows.get(head); }
+        StoredEvent peekLast() { return isEmpty() ? null : rows.get(rows.size() - 1); }
+
+        StoredEvent removeFirst() {
+            StoredEvent discarded = rows.set(head++, null);
+            // 立即释放事件对象，批量回收前缀位置，避免每次淘汰都搬移整段。
+            if (head >= size()) {
+                rows.subList(0, head).clear();
+                head = 0;
+            }
+            return discarded;
+        }
+
+        long read(JsonObject request, long cursor, int limit, JsonArray items) throws SimulatorException {
+            EventFilter filter = new EventFilter(request);
+            int lo = head, hi = rows.size();
+            while (lo < hi) {
+                int mid = (lo + hi) >>> 1;
+                if (rows.get(mid).sequence() <= cursor) lo = mid + 1;
+                else hi = mid;
+            }
+            long pageBytes = 0;
+            for (int i = lo; i < rows.size(); i++) {
+                StoredEvent stored = rows.get(i);
+                if (filter.matches(stored.value())) {
+                    // 预留响应封套和同刻状态。单条超限由协议层明确拒绝，不能悄悄跳过。
+                    if (items.size() > 0 && pageBytes + stored.bytes() > SimulatorProtocol.MAX_FRAME_BYTES - 4096) break;
+                    pageBytes += stored.bytes();
+                    items.add(stored.value().deepCopy());
+                }
+                cursor = stored.sequence();
+                if (items.size() >= limit) break;
+            }
+            return cursor;
+        }
     }
 
-    private static boolean arrayContains(
-            JsonObject filter, String name, String actual, int maxItems, int maxLength) throws SimulatorException {
-        if (!filter.has(name)) return true;
-        JsonElement value = filter.get(name);
-        if (!value.isJsonArray() || value.getAsJsonArray().size() > maxItems) {
-            throw new SimulatorException("invalid_payload", name + " 必须是最多 " + maxItems + " 项的字符串数组");
-        }
-        for (JsonElement item : value.getAsJsonArray()) {
-            if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()
-                    || item.getAsString().isEmpty() || item.getAsString().length() > maxLength) {
-                throw new SimulatorException("invalid_payload", name + " 包含无效字符串");
-            }
-            if (actual.equals(item.getAsString())) return true;
-        }
-        return false;
-    }
+    private static final class EventFilter {
+        private final long from, to;
+        private final Set<String> records, types, phases, actors, targets;
 
-    private static boolean unitReferenceMatches(JsonObject filter, String name, JsonElement reference)
-            throws SimulatorException {
-        if (!filter.has(name)) return true;
-        String actual = reference == null || reference.isJsonNull()
-                ? null : reference.getAsJsonObject().get("id").getAsString();
-        JsonElement value = filter.get(name);
-        if (!value.isJsonArray() || value.getAsJsonArray().size() > 10_000) {
-            throw new SimulatorException("invalid_payload", name + " 必须是最多 10000 项的 unitId 数组");
+        EventFilter(JsonObject request) throws SimulatorException {
+            from = SimulatorProtocol.optionalInteger(request, "fromTick", 0, 0, Integer.MAX_VALUE);
+            to = SimulatorProtocol.optionalInteger(request, "toTick", Integer.MAX_VALUE, 0, Integer.MAX_VALUE);
+            records = strings(request, "recordIds", 1_000, 2_048);
+            types = strings(request, "eventTypes", 256, 256);
+            phases = strings(request, "phases", 16, 32);
+            actors = unitIds(request, "actorIds");
+            targets = unitIds(request, "targetIds");
         }
-        for (JsonElement item : value.getAsJsonArray()) {
-            if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()
-                    || !item.getAsString().matches("[0-9]+")) {
-                throw new SimulatorException("invalid_payload", name + " 包含无效 unitId");
+
+        boolean matches(JsonObject event) {
+            int tick = event.get("tick").getAsInt();
+            return tick >= from && tick <= to
+                    && (records == null || records.contains(event.get("recordId").getAsString()))
+                    && (types == null || types.contains(event.get("eventType").getAsString()))
+                    && (phases == null || phases.contains(event.get("phase").getAsString()))
+                    && (actors == null || includes(actors, event.get("actor")))
+                    && (targets == null || includes(targets, event.get("target")));
+        }
+
+        private static boolean includes(Set<String> ids, JsonElement ref) {
+            return ref != null && !ref.isJsonNull() && ids.contains(ref.getAsJsonObject().get("id").getAsString());
+        }
+
+        private static Set<String> unitIds(JsonObject input, String name) throws SimulatorException {
+            Set<String> ids = strings(input, name, 10_000, Integer.MAX_VALUE);
+            if (ids != null) {
+                for (String id : ids) {
+                    for (int i = 0; i < id.length(); i++) {
+                        if (id.charAt(i) < '0' || id.charAt(i) > '9') {
+                            throw new SimulatorException("invalid_payload", name + " 包含无效 unitId");
+                        }
+                    }
+                }
             }
-            if (item.getAsString().equals(actual)) return true;
+            return ids;
         }
-        return false;
+
+        private static Set<String> strings(JsonObject input, String name, int count, int length) throws SimulatorException {
+            if (!input.has(name)) return null;
+            JsonElement value = input.get(name);
+            if (!value.isJsonArray() || value.getAsJsonArray().size() > count) {
+                throw new SimulatorException("invalid_payload", name + " 必须是最多 " + count + " 项的字符串数组");
+            }
+            Set<String> values = new HashSet<>();
+            for (JsonElement item : value.getAsJsonArray()) {
+                if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()
+                        || item.getAsString().isEmpty() || item.getAsString().length() > length) {
+                    throw new SimulatorException("invalid_payload", name + " 包含无效字符串");
+                }
+                values.add(item.getAsString());
+            }
+            return values;
+        }
     }
 
     private static JsonElement unitReference(BaseUnit unit) {
