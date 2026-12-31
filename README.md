@@ -30,6 +30,10 @@
 | 行动产生的对象与结果能否对应 | `sim projectiles`、`sim effects` 结合事件中的对象 ID、来源、目标和时刻 |
 | 修改前后的行为能否稳定复现 | `sim run` 执行场景与断言，`sim run-read` 读取证据，工具包 0.7.0 的 `sim run-compare` 对照同一引擎下两次运行 |
 
+配合支持战斗观测的工具包，可在暂停的无头会话运行 `sim profile` 查看单位、自动条件和行动开销，或用 `sim break` 在目标死亡、资源变化、行动执行或指定事件发生的 Tick 结束时暂停。观测期间不要并发修改状态。嵌套调用耗时不能相加。
+
+`sim balance --left tank --right heavyTank --rounds 2 --record` 使用两个独立会话，同种子交换站位。`sim replay <录制名> --against <另一录制名> --html` 可离线核对事件、状态和首个差异。工具包入口 `rwmod mcp simulator --project <项目>` 提供对应的 `sim_profile`、`sim_break`、`sim_balance` 与 `sim_replay`。
+
 把需要验证的数值写进场景断言。只查询或绑定一个数值，场景通过也不能证明该值符合预期。要核对因果关系，可固定地图、种子和房间设置，只改变一个前置条件，再对照两次运行。
 
 ### 连续读取长局事件

@@ -38,6 +38,7 @@ import com.corrodinggames.rts.gameFramework.stats.StatGroup;
 import com.corrodinggames.rts.gameFramework.stats.StatType;
 import com.corrodinggames.rts.gameFramework.steam.DisabledSteamEngine;
 import com.corrodinggames.rts.simulator.SimulatorHooks;
+import com.corrodinggames.rts.simulator.SimulatorBattle;
 import com.corrodinggames.rts.simulator.SimulatorStartup;
 import com.corrodinggames.rts.gameFramework.ui.GameUI;
 import com.corrodinggames.rts.gameFramework.ui.Minimap;
@@ -1578,13 +1579,15 @@ public class GameLogic extends GameEngine {
         Object[] objArrB = transactionalArrayListDK.b();
         int size = transactionalArrayListDK.size();
         boolean zAy = isInNetworkOrReplay();
+        SimulatorBattle probe = SimulatorBattle.current();
         for (int i = 0; i < size; i++) {
             GameObject gameObject = (GameObject) objArrB[i];
             if (zAy && f != this.lastDelta) {
                 NetworkEngine.h("JIT bug detected, attempting to correct. before object:" + gameObject.objectId + " frame:" + this.currentTick + " deltaSpeed:" + f);
                 f = this.lastDelta;
             }
-            gameObject.update(f);
+            if (probe == null) gameObject.update(f);
+            else probe.update(gameObject, f);
         }
         if (isInNetworkOrReplay() && f < 0.1f) {
             NetworkEngine.reportDesync("updateAllGame3: deltaSpeed:" + f + " frame:" + this.currentTick);
@@ -1595,7 +1598,8 @@ public class GameLogic extends GameEngine {
             if (listOperationEntry.a == ListOperation.add) {
                 GameObject gameObject2 = (GameObject) listOperationEntry.b;
                 if (!gameObject2.isDestroyed) {
-                    gameObject2.update(f);
+                    if (probe == null) gameObject2.update(f);
+                    else probe.update(gameObject2, f);
                 }
             }
         }

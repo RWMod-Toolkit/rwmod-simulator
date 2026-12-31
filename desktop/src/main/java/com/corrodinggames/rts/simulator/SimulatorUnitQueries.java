@@ -289,7 +289,7 @@ final class SimulatorUnitQueries {
         return value.getAsBoolean();
     }
 
-    private static BaseUnit findUnit(String unitId) throws SimulatorException {
+    static BaseUnit findUnit(String unitId) throws SimulatorException {
         try {
             BaseUnit unit = com.corrodinggames.rts.gameFramework.GameObject.a(Long.parseUnsignedLong(unitId), true);
             if (unit == null) throw new SimulatorException("unit_not_found", "找不到单位：" + unitId);
@@ -299,7 +299,7 @@ final class SimulatorUnitQueries {
         }
     }
 
-    private static boolean isAlive(BaseUnit unit) {
+    static boolean isAlive(BaseUnit unit) {
         return !unit.isDead && !unit.isDestroyed;
     }
 

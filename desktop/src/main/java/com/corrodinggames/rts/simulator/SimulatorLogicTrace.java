@@ -319,6 +319,12 @@ public final class SimulatorLogicTrace {
         return current != null || actionId == null || action != null && matches(actor, action);
     }
 
+    static String section(CustomAction action) {
+        if (action == null) return null;
+        Declaration declaration = declarations.get(action.actionDef);
+        return declaration == null ? action.getActionIdString() : declaration.section;
+    }
+
     static JsonObject source(CustomAction action, String key) {
         JsonObject source = new JsonObject();
         source.addProperty("kind", "mod");

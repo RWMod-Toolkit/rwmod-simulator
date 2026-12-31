@@ -472,6 +472,8 @@ public final class SimulatorEventStream implements AutoCloseable {
         event.addProperty("sequence", sequence);
         event.addProperty("recordId", SimulatorRecordIds.event(event.get("epoch").getAsInt(), sequence));
         // 计费和写盘共用同一行，提交后缓冲区只保留事件本身。
+        SimulatorBattle probe = SimulatorBattle.current();
+        if (probe != null) probe.event(event);
         String json = SimulatorProtocol.GSON.toJson(event);
         if (recording == null) {
             return new StoredEvent(event, json.getBytes(StandardCharsets.UTF_8).length + 1L, sequence);

@@ -221,6 +221,37 @@ public final class SimulatorMain {
         }
     }
 
+    private static void verifyBattleProbe(SimulatorRuntime runtime) throws Exception {
+        for (String mode : List.of("event", "profile")) {
+            JsonObject status = runtime.handle("status", new JsonObject()).getAsJsonObject();
+            int start = status.get("tick").getAsInt();
+            JsonObject input = new JsonObject();
+            input.addProperty("action", "start");
+            input.addProperty("mode", mode);
+            input.addProperty("id", "check-" + mode);
+            input.addProperty("selector", "state.delta");
+            input.addProperty("expectedTick", start);
+            input.add("expectedEpoch", status.get("epoch"));
+            input.addProperty("count", 3);
+            runtime.handle("battle_probe", input);
+            input.addProperty("action", "read");
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            JsonObject result;
+            do {
+                if (System.nanoTime() >= deadline) throw new IllegalStateException("战斗观测超时");
+                Thread.sleep(1);
+                result = runtime.handle("battle_probe", input).getAsJsonObject();
+            } while (!result.get("done").getAsBoolean());
+            JsonObject after = runtime.handle("status", new JsonObject()).getAsJsonObject();
+            int ticks = mode.equals("event") ? 1 : 3;
+            if (result.get("tick").getAsInt() != start + ticks || after.get("stepRemaining").getAsInt() != 0
+                    || !after.get("stateHash").equals(result.get("stateHash")) || !after.get("paused").getAsBoolean()
+                    || (mode.equals("event") ? !result.has("hit") : result.getAsJsonArray("unit").size() == 0)) {
+                throw new IllegalStateException("战斗观测停帧或采样错误：" + mode);
+            }
+        }
+    }
+
     private static void verifyScenarioSteps(SimulatorEngine engine, boolean verifyProductionLifecycle) throws Exception {
         try (SimulatorRuntime runtime = new SimulatorRuntime(
                 engine, true, SimulatorEventStream.DEFAULT_LIMIT_BYTES)) {
@@ -639,6 +670,7 @@ public final class SimulatorMain {
                         throw new IllegalStateException("scenario_state_delta_path_missing: " + prefix);
                     }
                 }
+                verifyBattleProbe(runtime);
             } finally {
                 runtime.requestStop();
                 loop.join(5_000L);

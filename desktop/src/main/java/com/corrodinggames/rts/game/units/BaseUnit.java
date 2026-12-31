@@ -35,6 +35,7 @@ import com.corrodinggames.rts.gameFramework.network.GameInputStream;
 import com.corrodinggames.rts.gameFramework.network.GameOutputStream;
 import com.corrodinggames.rts.gameFramework.utility.*;
 import com.corrodinggames.rts.simulator.SimulatorHooks;
+import com.corrodinggames.rts.simulator.SimulatorBattle;
 
 import java.io.IOException;
 import java.util.*;
@@ -1551,6 +1552,8 @@ public abstract class BaseUnit extends SizedObject {
 
     /* JADX INFO: renamed from: a */
     public float setTarget(BaseUnit baseUnit, float f, Projectile projectile) {
+        SimulatorBattle probe = SimulatorBattle.current();
+        float beforeHealth = currentHealth, beforeShield = shield;
         GameEngine gameEngine = GameEngine.getInstance();
         if (this.buildProgress < 1.0f) {
             f *= 1.75f;
@@ -1599,6 +1602,7 @@ public abstract class BaseUnit extends SizedObject {
         } else {
             this.unitTarget1 = null;
         }
+        if (probe != null) probe.damage(baseUnit, this, beforeHealth, beforeShield);
         checkDeathOnZeroHp();
         return f5;
     }

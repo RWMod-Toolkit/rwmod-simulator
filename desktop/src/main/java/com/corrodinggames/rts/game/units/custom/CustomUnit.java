@@ -41,6 +41,7 @@ import com.corrodinggames.rts.gameFramework.utility.GameViewUtils;
 import com.corrodinggames.rts.gameFramework.utility.SlickToAndroidKeycodes;
 import com.corrodinggames.rts.gameFramework.utility.Vector3D;
 import com.corrodinggames.rts.simulator.SimulatorHooks;
+import com.corrodinggames.rts.simulator.SimulatorBattle;
 import com.corrodinggames.rts.simulator.SimulatorAudio;
 import com.corrodinggames.rts.simulator.SimulatorLogicTrace;
 import com.google.gson.JsonObject;
@@ -3118,7 +3119,10 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
 
     private boolean runAction(AbstractUnitAction abstractUnitAction, PointF pointF, BaseUnit baseUnit, int i, Boolean checkCondition) {
         try (var scope = SimulatorLogicTrace.action(this, abstractUnitAction, baseUnit, i)) {
+            SimulatorBattle probe = SimulatorBattle.current();
+            long start = probe == null ? 0 : probe.start(this);
             boolean handled = executeCustomAction(abstractUnitAction, pointF, baseUnit, i, checkCondition);
+            if (start != 0) probe.actionTime(this, abstractUnitAction, start, handled);
             return scope == null ? handled : scope.result(handled);
         }
     }
@@ -3138,6 +3142,9 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
                 // 原版把条件为假视作已处理，调试回执则需区分是否执行。
                 return checkCondition == null;
             }
+            // requireConditional 为假也可能返回已处理，只有通过检查才命中执行断点。
+            SimulatorBattle probe = SimulatorBattle.current();
+            if (probe != null) probe.executing(this, customAction);
             boolean z = false;
             if (customActionDef.addEnergy != null) {
                 this.currentEnergy += customAction.actionDef.addEnergy.floatValue();
@@ -4370,7 +4377,10 @@ public class CustomUnit extends MovableUnit implements TransportUnitInterface, U
         CustomUnitConfig customUnitConfig = this.unitConfig;
         GameEngine gameEngine = GameEngine.getInstance();
         for (CustomUnitCondition customUnitCondition : customUnitConditionArr) {
+            SimulatorBattle probe = SimulatorBattle.current();
+            long start = probe == null ? 0 : probe.start(this);
             boolean matched = customUnitCondition.logicBoolean.read(this);
+            if (probe != null) probe.trigger(this, customUnitCondition.action, start, matched);
             try (var trigger = SimulatorLogicTrace.trigger(this, customUnitCondition.action,
                     customUnitCondition.conditionName, matched, matched ? null : "conditionFalse",
                     customUnitCondition.triggerType.name(), null)) {

@@ -46,6 +46,9 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
     private int stepBudget;
     private int epoch;
     private TickMetrics tickMetrics;
+    private SimulatorBattle battle;
+    private JsonObject battleResult;
+
     private boolean tainted;
     private SimulatorException failure;
     private SimulatorState.Snapshot lastState;
@@ -113,7 +116,9 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
                 }
                 this.events.beginTransaction();
                 try {
+                    SimulatorBattle.activate(battle);
                     this.commandScheduler.enqueueDue(this.engine.tickNumber() + 1);
+                    long started = battle == null ? 0 : System.nanoTime();
                     TickMetrics metrics = this.tickMetrics;
                     if (metrics == null || !metrics.enabled) {
                         this.engine.tick();
@@ -123,6 +128,7 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
                         this.engine.tick();
                         metrics.record(this.epoch, this.engine.tickNumber(), System.nanoTime() - wallBefore, cpuBefore);
                     }
+                    long elapsed = battle == null ? 0 : System.nanoTime() - started;
                     recordObservationLifecycle();
                     SimulatorState.Snapshot nextState = SimulatorState.capture(this.engine.game());
                     this.events.recordStateEvent(this.engine.tickNumber(), nextState.deltaFrom(this.lastState));
@@ -131,10 +137,16 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
                     if (this.stepBudget > 0) {
                         this.stepBudget -= 1;
                     }
+                    if (battle != null) {
+                        battle.finishTick(stepBudget, elapsed);
+                        if (battle.finished()) finishBattle();
+                    }
                 } catch (SimulatorEventStream.EventOverflow overflow) {
                     failEventStream(overflow);
                 } catch (SimulatorRecording.Failure failure) {
                     failRecording(failure);
+                } finally {
+                    SimulatorBattle.activate(null);
                 }
             }
         } finally {
@@ -196,6 +208,11 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
                 || changesState;
         boolean transactionStarted = false;
         try {
+            if (battle != null && (eventTransaction || "unsafe".equals(command.type) || "guarded_control".equals(command.type)
+                    || ("control".equals(command.type) && !new JsonPrimitive("stop").equals(
+                    SimulatorProtocol.requireObject(command.payload, "control").get("action"))))) {
+                throw new SimulatorException("probe_busy", "战斗观测正在步进，不能交叉修改会话");
+            }
             if ("unsafe".equals(command.type)) {
                 taintUnsafe();
             }
@@ -214,6 +231,9 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
                 case "ping":
                 case "status":
                     result = status();
+                    break;
+                case "battle_probe":
+                    result = battleProbe(command.payload);
                     break;
                 case "tick_metrics":
                     result = tickMetrics(command.payload);
@@ -691,6 +711,40 @@ public final class SimulatorRuntime implements SimulatorServer.RequestHandler, A
         JsonObject result = SimulatorState.tracePathNodes(this.engine.game(), this.epoch, pathId, cursor, limit);
         this.events.recordTraceEvent("trace.path_nodes", this.engine.tickNumber(), result);
         return result;
+    }
+
+    private JsonObject battleProbe(JsonElement payload) throws SimulatorException {
+        JsonObject input = SimulatorProtocol.requireObject(payload, "battle_probe");
+        String action = SimulatorProtocol.requireString(input, "action", 16);
+        String id = SimulatorProtocol.requireString(input, "id", 64);
+        if ("start".equals(action)) {
+            SimulatorProtocol.requireInteger(input, "expectedTick", 0, Integer.MAX_VALUE);
+            SimulatorProtocol.requireInteger(input, "count", 1, 36000);
+            guard(input, false, epoch, engine.tickNumber(), paused, stepBudget);
+            int count = nextStepBudget(input, engine.tickNumber(), 0);
+            if (events.isBackpressured()) throw new SimulatorException("event_backpressure", "请先确认积压事件");
+            battle = new SimulatorBattle(input, epoch, engine.tickNumber());
+            battleResult = null;
+            stepBudget = count;
+        } else if (!"read".equals(action) && !"cancel".equals(action)) {
+            throw new SimulatorException("invalid_payload", "观测操作必须是 start、read 或 cancel");
+        }
+        if (battleResult != null && id.equals(battleResult.get("id").getAsString())) return battleResult;
+        if (battle == null || !id.equals(battle.id)) throw new SimulatorException("probe_changed", "观测不存在或已被替换");
+        if ("cancel".equals(action)) {
+            battle.cancel();
+            finishBattle();
+            return battleResult;
+        }
+        if (events.isBackpressured()) throw new SimulatorException("event_backpressure", "观测期间产生事件背压");
+        return battle.report(engine.tickNumber());
+    }
+
+    private void finishBattle() {
+        stepBudget = 0;
+        battleResult = battle.report(engine.tickNumber());
+        battleResult.addProperty("stateHash", lastState.hash());
+        battle = null;
     }
 
     private JsonObject tickMetrics(JsonElement payload) throws SimulatorException {

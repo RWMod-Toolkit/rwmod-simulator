@@ -753,7 +753,7 @@ final class SimulatorMutations {
         return result;
     }
 
-    private static Resource resolveResource(BaseUnit unit, String name) throws SimulatorException {
+    static Resource resolveResource(BaseUnit unit, String name) throws SimulatorException {
         Set<Resource> matches = new LinkedHashSet<>();
         Resource builtIn = Resource.a(name);
         if (builtIn != null) {
