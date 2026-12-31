@@ -1,10 +1,8 @@
 package com.corrodinggames.rts.simulator;
 
-import com.google.gson.JsonObject;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -42,7 +40,7 @@ final class SimulatorRecording implements AutoCloseable {
         return this.directory;
     }
 
-    void write(List<JsonObject> events) {
+    void write(List<byte[]> events) {
         if (events.isEmpty()) {
             return;
         }
@@ -50,8 +48,7 @@ final class SimulatorRecording implements AutoCloseable {
             throw new Failure(this.directory, new IOException("录制器已经关闭"));
         }
         try {
-            for (JsonObject event : events) {
-                byte[] line = (SimulatorProtocol.GSON.toJson(event) + "\n").getBytes(StandardCharsets.UTF_8);
+            for (byte[] line : events) {
                 if (this.output != null
                         && this.segmentBytes > 0
                         && this.segmentBytes > this.segmentLimitBytes - line.length) {

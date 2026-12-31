@@ -26,7 +26,8 @@ public final class SimulatorEventStream implements AutoCloseable {
     private final long traceLimitBytes;
     private final EventBuffer events = new EventBuffer();
     private final EventBuffer traceEvents = new EventBuffer();
-    private final ArrayList<PendingEvent> transaction = new ArrayList<>();
+    private final ArrayList<StoredEvent> transaction = new ArrayList<>();
+    private List<byte[]> recordingLines;
     // 以对象身份区分同名客户端注销前后的两次订阅。
     static final class Subscription {
         private long cursor;
@@ -177,6 +178,7 @@ public final class SimulatorEventStream implements AutoCloseable {
             throw new IllegalStateException("事件事务已经开始");
         }
         this.transactionActive = true;
+        this.recordingLines = this.recording == null ? null : new ArrayList<>();
         this.transactionBytes = 0;
         this.transaction.clear();
     }
@@ -185,21 +187,16 @@ public final class SimulatorEventStream implements AutoCloseable {
         if (!this.transactionActive) {
             throw new IllegalStateException("事件事务尚未开始");
         }
-        ArrayList<JsonObject> recorded = this.recording == null ? null : new ArrayList<>(this.transaction.size());
-        for (PendingEvent pending : this.transaction) {
-            if (pending.reliable()) {
-                this.events.addLast(pending.event());
-                this.latestReliableSequence = pending.event().sequence();
-            }
-            if (recorded != null) {
-                recorded.add(pending.event().value());
-            }
+        List<byte[]> recorded = this.recordingLines;
+        for (StoredEvent event : this.transaction) {
+            this.events.addLast(event);
+            this.latestReliableSequence = event.sequence();
         }
         this.retainedBytes += this.transactionBytes;
         if (this.transactionBytes > 0) notifyAll();
         clearTransaction();
         trimRetained();
-        if (recorded != null) {
+        if (recorded != null && this.recording != null) {
             this.recording.write(recorded);
         }
     }
@@ -208,12 +205,7 @@ public final class SimulatorEventStream implements AutoCloseable {
         if (!this.transactionActive) {
             throw new IllegalStateException("事件溢出时没有活动事务");
         }
-        int discardedEventCount = 0;
-        for (PendingEvent pending : this.transaction) {
-            if (pending.reliable()) {
-                discardedEventCount += 1;
-            }
-        }
+        int discardedEventCount = this.transaction.size();
         long discardedBytes = this.transactionBytes;
         clearTransaction();
 
@@ -229,16 +221,9 @@ public final class SimulatorEventStream implements AutoCloseable {
     }
 
     synchronized void recordRecordingFailure(int tick, SimulatorRecording.Failure failure) {
-        int discardedEventCount = 0;
+        int discardedEventCount = this.transaction.size();
         long discardedBytes = this.transactionBytes;
-        if (this.transactionActive) {
-            for (PendingEvent pending : this.transaction) {
-                if (pending.reliable()) {
-                    discardedEventCount += 1;
-                }
-            }
-            clearTransaction();
-        }
+        clearTransaction();
         SimulatorRecording failed = this.recording;
         this.recording = null;
         if (failed != null) {
@@ -408,14 +393,14 @@ public final class SimulatorEventStream implements AutoCloseable {
         if (implicitTransaction) {
             beginTransaction();
         }
-        StoredEvent stored = stored(event);
+        StoredEvent stored = stored(event, this.recordingLines);
         if (this.transactionBytes > this.limitBytes - stored.bytes()) {
             throw new EventOverflow(
                     event.get("tick").getAsInt(),
                     event.get("eventType").getAsString(),
                     stored.bytes());
         }
-        this.transaction.add(new PendingEvent(stored, true));
+        this.transaction.add(stored);
         this.transactionBytes += stored.bytes();
         if (implicitTransaction) {
             commitTransaction();
@@ -427,8 +412,7 @@ public final class SimulatorEventStream implements AutoCloseable {
         if (implicitTransaction) {
             beginTransaction();
         }
-        StoredEvent stored = stored(event);
-        this.transaction.add(new PendingEvent(stored, false));
+        StoredEvent stored = stored(event, this.recordingLines);
         this.latestTraceSequence = stored.sequence();
         this.traceEvents.addLast(stored);
         this.traceRetainedBytes += stored.bytes();
@@ -470,24 +454,31 @@ public final class SimulatorEventStream implements AutoCloseable {
     }
 
     private void appendEvidence(JsonObject event, boolean record) {
-        StoredEvent stored = stored(event);
+        List<byte[]> evidence = record && this.recording != null ? new ArrayList<>(1) : null;
+        StoredEvent stored = stored(event, evidence);
         this.events.addLast(stored);
         this.latestReliableSequence = stored.sequence();
         notifyAll();
         this.retainedBytes += stored.bytes();
         trimRetained();
-        if (record && this.recording != null) {
-            this.recording.write(List.of(stored.value()));
+        if (evidence != null) {
+            this.recording.write(evidence);
         }
     }
 
-    private StoredEvent stored(JsonObject event) {
+    private StoredEvent stored(JsonObject event, List<byte[]> recording) {
         long sequence = this.nextSequence;
         this.nextSequence += 1;
         event.addProperty("sequence", sequence);
         event.addProperty("recordId", SimulatorRecordIds.event(event.get("epoch").getAsInt(), sequence));
-        long bytes = SimulatorProtocol.GSON.toJson(event).getBytes(StandardCharsets.UTF_8).length + 1L;
-        return new StoredEvent(event, bytes, sequence);
+        // 计费和写盘共用同一行，提交后缓冲区只保留事件本身。
+        String json = SimulatorProtocol.GSON.toJson(event);
+        if (recording == null) {
+            return new StoredEvent(event, json.getBytes(StandardCharsets.UTF_8).length + 1L, sequence);
+        }
+        byte[] line = (json + "\n").getBytes(StandardCharsets.UTF_8);
+        recording.add(line);
+        return new StoredEvent(event, line.length, sequence);
     }
 
     private static void validateCursor(long cursor, long minimumCursor, long latest, String name)
@@ -524,6 +515,7 @@ public final class SimulatorEventStream implements AutoCloseable {
         this.transaction.clear();
         this.transactionBytes = 0;
         this.transactionActive = false;
+        this.recordingLines = null;
     }
 
     private static boolean optionalBoolean(JsonObject object, String name, boolean fallback)
@@ -691,8 +683,5 @@ public final class SimulatorEventStream implements AutoCloseable {
     }
 
     private record StoredEvent(JsonObject value, long bytes, long sequence) {
-    }
-
-    private record PendingEvent(StoredEvent event, boolean reliable) {
     }
 }

@@ -25,6 +25,7 @@ public final class SimulatorEventStreamSelfCheck {
             verifyLogicTrace();
             verifyReliableBackpressure();
             verifyRecording(temporaryDirectory);
+            verifyAbortedRecording(temporaryDirectory.resolve("overflow"));
             System.out.println("simulator event stream self-check: ok");
         } finally {
             deleteTree(temporaryDirectory);
@@ -190,6 +191,36 @@ public final class SimulatorEventStreamSelfCheck {
         }
         if (eventCount != 2) {
             throw new IllegalStateException("录制事件数量不正确：" + eventCount);
+        }
+    }
+
+    private static void verifyAbortedRecording(Path directory) throws Exception {
+        try (SimulatorEventStream stream = new SimulatorEventStream(1024, new SimulatorRecording(directory))) {
+            JsonObject payload = new JsonObject();
+            stream.beginTransaction();
+            stream.recordLoadEvent("load.discard", 1, payload);
+            stream.recordTraceEvent("trace.discard", 1, payload);
+            payload.addProperty("text", "超限".repeat(1024));
+            try {
+                stream.recordLoadEvent("load.large", 1, payload);
+                throw new IllegalStateException("超限事务没有中止");
+            } catch (SimulatorEventStream.EventOverflow overflow) {
+                stream.recordOverflow(overflow);
+            }
+            payload.addProperty("text", "跨行\n中文");
+            stream.recordLoadEvent("load.next", 2, payload);
+        }
+        try (var reader = new BufferedReader(new InputStreamReader(
+                new GZIPInputStream(Files.newInputStream(directory.resolve("events-000001.jsonl.gz"))),
+                StandardCharsets.UTF_8))) {
+            JsonObject evidence = JsonParser.parseString(reader.readLine()).getAsJsonObject();
+            JsonObject next = JsonParser.parseString(reader.readLine()).getAsJsonObject();
+            if (!"session.event_overflow".equals(evidence.get("eventType").getAsString())
+                    || evidence.getAsJsonObject("payload").get("discardedEventCount").getAsInt() != 1
+                    || !"跨行\n中文".equals(next.getAsJsonObject("payload").get("text").getAsString())
+                    || reader.readLine() != null) {
+                throw new IllegalStateException("中止事务污染录制或丢失后续事件");
+            }
         }
     }
 
